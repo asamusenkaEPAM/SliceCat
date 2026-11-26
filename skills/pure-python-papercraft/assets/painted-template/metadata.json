@@ -1,0 +1,8 @@
+{
+  "units": "mm",
+  "height_mm": 120,
+  "components": 9,
+  "geometry_source": "approved compact model; anatomy texture revision",
+  "physical_assembly_verified": false,
+  "purpose": "shape and style reference; repaint every component and face for each new pet"
+}

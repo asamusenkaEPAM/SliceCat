@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+tmp/
+.pytest_cache/
+.DS_Store
+Thumbs.db
+
+# Local artwork, photos, experiments and generated deliverables.
+/assets/
+/examples/
+/output/
+
+# Local configuration and credentials.
+.env
+.env.*
+!.env.example
+*.log

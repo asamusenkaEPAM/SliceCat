@@ -1,0 +1,7 @@
+numpy
+scipy
+trimesh>=4
+shapely>=2
+rectpack
+reportlab
+Pillow

@@ -1,0 +1,10 @@
+trimesh>=4
+manifold3d
+numpy
+scipy
+networkx
+shapely>=2
+rectpack
+reportlab
+Pillow
+matplotlib
