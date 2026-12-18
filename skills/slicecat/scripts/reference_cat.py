@@ -15,6 +15,7 @@ from PIL import Image, ImageDraw
 from scipy.spatial import ConvexHull
 from rectpack import newPacker
 from reportlab.lib.units import mm
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.lib.utils import ImageReader
 from shapely.geometry import Polygon
@@ -280,9 +281,67 @@ def transform(part,x,y,rotated):
     return convert
 
 
-def label(pdf,point,text,points=6):
-    pdf.setFont("Helvetica",points/mm)
-    pdf.drawCentredString(point[0],point[1]-.65,text)
+@dataclass
+class NetLabel:
+    text: str
+    point: np.ndarray
+    points: float
+    angle: float
+    bounds: Polygon
+
+
+def net_labels(part, part_id, convert, colored=False):
+    """Fit numbers in page coordinates, including the rotated nets."""
+    labels = []
+
+    def place_number(text, panel, edge=None, tab=False):
+        region = Polygon(panel)
+        center = panel.mean(axis=0)
+        if edge is None:
+            angles, positions, sizes = [0], [center], [11, 9, 8]
+        else:
+            p, q = edge
+            tangent = (q-p) / np.linalg.norm(q-p)
+            inward = np.array([-tangent[1], tangent[0]])
+            mid = (p+q)/2
+            if (center-mid) @ inward < 0:
+                inward *= -1
+            angle = np.degrees(np.arctan2(*tangent[::-1]))
+            angles = [0, (angle+90) % 180 - 90]
+            depths = [1.4, 1.1, 1.8] if tab else [1.7, 2.3, 1.25, 3]
+            positions = [center] if tab else []
+            positions.extend(mid + d*inward + shift*tangent
+                             for shift in (0, .65, -.65, 1.3, -1.3) for d in depths)
+            sizes = [5.5, 5, 4.5]
+        for size in sizes:
+            # Padded half extents of the Helvetica digits, in millimetres.
+            w = stringWidth(text, 'Helvetica', size) / (2*mm) + .16
+            h = .38*size/mm + .16
+            corners = np.array([[-w,-h], [w,-h], [w,h], [-w,h]])
+            for angle in angles:
+                c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+                offsets = corners @ [[c,s], [-s,c]]
+                for point in positions:
+                    bounds = Polygon(point + offsets)
+                    if region.covers(bounds) and all(bounds.disjoint(x.bounds) for x in labels):
+                        labels.append(NetLabel(text, point, size, angle, bounds))
+                        return
+        raise ValueError(f'No room for label {text} on {part.name}')
+
+    sides = topology(part)
+    if not colored:
+        root = max(part.flat, key=lambda f: polygon(part.flat[f]).area)
+        place_number(str(part_id), convert(list(part.flat[root].values())))
+    for edge, number in part.seams.items():
+        text = f'{part_id}.{number}'
+        tab_face, points = part.tabs[edge]
+        panel = convert(points)
+        place_number(text, panel, panel[:2], tab=True)
+        if not colored:
+            mate = next(f for f in sides[edge] if f != tab_face)
+            face = part.flat[mate]
+            place_number(text, convert(list(face.values())), convert([face[v] for v in edge]))
+    return labels
 
 
 def draw_net(pdf,part,part_id,convert,texture=None):
@@ -308,23 +367,46 @@ def draw_net(pdf,part,part_id,convert,texture=None):
     for edge,(f,points) in part.tabs.items():
         pdf.line(*convert(points[0]),*convert(points[1]))
     pdf.setDash()
-    # Labels are local to the part, so short pairs remain readable on tiny ears.
-    for edge,n in part.seams.items():
-        tab_face,points=part.tabs[edge]
-        label(pdf,convert(points.mean(axis=0)),f"{part_id}.{n}",5.5)
-        if texture is not None:
+    for label in net_labels(part, part_id, convert, colored=texture is not None):
+        pdf.saveState()
+        pdf.translate(*label.point)
+        pdf.rotate(label.angle)
+        pdf.setFont("Helvetica", label.points/mm)
+        pdf.drawCentredString(0, -.35*label.points/mm, label.text)
+        pdf.restoreState()
+
+
+def tail_joint(parts):
+    """Return the rear elevation only for templates with a fitted tail base."""
+    body, tail = parts[1], parts[8]
+    for ids in body.faces:
+        back = body.vertices[ids]
+        normal = np.cross(back[1]-back[0], back[2]-back[0])
+        normal /= np.linalg.norm(normal)
+        if normal[1] < .9:
             continue
-        mate=next(f for f in sides[edge] if f!=tab_face)
-        a,b=edge
-        p,q=part.flat[mate][a],part.flat[mate][b]
-        center=np.array(list(part.flat[mate].values())).mean(axis=0)
-        mid=(p+q)/2
-        inward=(center-mid)/np.linalg.norm(center-mid)
-        label(pdf,convert(mid+2.3*inward),f"{part_id}.{n}",5.5)
-    if texture is None:
-        root=max(part.flat,key=lambda f:polygon(part.flat[f]).area)
-        center=np.array(list(part.flat[root].values())).mean(axis=0)
-        label(pdf,convert(center),str(part_id),11)
+        for face in tail.faces:
+            joint = tail.vertices[face]
+            if np.allclose((joint-back[0]) @ normal, 0, atol=1e-6):
+                # Looking from behind, positive X is on the viewer's left.
+                axes = np.array([[-1, 0, 0], [0, 0, 1]])
+                return back @ axes.T, joint @ axes.T
+    return None
+
+
+def draw_tail_joint(pdf, joint):
+    back, patch = joint
+    scale = min(52 / np.ptp(back[:, 0]), 46 / np.ptp(back[:, 1]))
+    offset = [60, 216] - scale * back.mean(axis=0)
+    pdf.saveState()
+    pdf.setLineWidth(.3)
+    pdf.drawPath(pdf_path(pdf, back*scale + offset))
+    pdf.setFillGray(.78)
+    pdf.drawPath(pdf_path(pdf, patch*scale + offset), fill=1)
+    pdf.setFillGray(0)
+    caption(pdf, 60, 244, "Спина · вид сзади", 9, center=True)
+    caption(pdf, 60, 187, "Серым отмечено основание хвоста", 8, center=True)
+    pdf.restoreState()
 
 
 def export_pdf(path,parts,placements,preview_path,texture=None,assembly_verified=True):
@@ -354,6 +436,9 @@ def export_pdf(path,parts,placements,preview_path,texture=None,assembly_verified
     with Image.open(preview_path) as im:
         width,height=im.size
     pdf.drawImage(ImageReader(str(preview_path)),19,134,86,86*height/width)
+    joint = tail_joint(parts)
+    if joint is not None and 134 + 86*height/width < 185:
+        draw_tail_joint(pdf, joint)
     for i,part in enumerate(parts):
         caption(pdf,115,245-i*9,f"{i+1}. {part.name}",9)
     instructions=[
@@ -364,7 +449,9 @@ def export_pdf(path,parts,placements,preview_path,texture=None,assembly_verified
         "5. Приклейте бёдра 7–8 к бокам тела, сдвинув их назад.",
         "6. Приклейте голову нижней гранью к шее. Большая грань — мордочка.",
         "7. Уши 3–4 приклейте основаниями к крыше головы, острыми краями наружу.",
-        "8. Хвост 9 закрепите нижней частью сбоку сзади, свободным концом вверх.",
+        ("8. Приклейте хвост 9 длинным скошенным основанием к спине, кончиком вверх."
+         if joint is not None else
+         "8. Хвост 9 закрепите нижней частью сбоку сзади, свободным концом вверх."),
         "Сначала примерьте детали без клея по изображению и проверьте опору лап.",
     ]
     for i,line in enumerate(instructions):

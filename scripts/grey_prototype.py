@@ -24,6 +24,13 @@ BODY_HEIGHT = 47.
 HEAD_SCALE = np.array([1.05, .88, 1.08])
 HEAD_ANCHOR = np.array([0., 0., 54.])
 HEAD_POSITION = np.array([0., 0., BODY_HEIGHT])
+EAR_SCALE = .816
+EAR_INSET = .8
+
+
+def roof_height(head, y):
+    front, back = head.vertices[[5, 13]]
+    return front[2] + (y-front[1]) * (back[2]-front[2]) / (back[1]-front[1])
 
 
 def make_prototype():
@@ -32,11 +39,21 @@ def make_prototype():
     for i in (0, 2, 3):
         parts[i].vertices = (original[i].vertices-HEAD_ANCHOR)*HEAD_SCALE+HEAD_POSITION
     for i in (2, 3):
-        root = parts[i].vertices[:, 2].min()
-        parts[i].vertices[:, 2] = root+(parts[i].vertices[:, 2]-root)*.82
+        ear = parts[i].vertices
+        # Shorten the ears relative to the sloped roof, preserving the glue plane.
+        roof = roof_height(parts[0], ear[:, 1])
+        ear[:, 2] = roof + EAR_SCALE * (ear[:, 2]-roof)
+        ear[:, 0] -= np.sign(ear[:, 0]) * EAR_INSET
     body = parts[1].vertices
     body[:, 0] = np.sign(body[:, 0])*np.where(body[:, 2] > 0, 23., 26.)
     body[:, 2] *= BODY_HEIGHT/54
+    # Extend or trim each longitudinal edge to the back wall. This keeps
+    # all side panels planar and leaves the tip in its original position.
+    tail = parts[8].vertices
+    rear_normal = np.array([0., 1., (body[2, 1]-body[6, 1])/BODY_HEIGHT])
+    edges = tail[5:] - tail[:5]
+    distance = (body[2] - tail[:5]) @ rear_normal
+    tail[:5] += edges * (distance / (edges @ rear_normal))[:, None]
     for i, sign in ((4, -1), (5, 1)):
         points = original[i].vertices.copy()
         points[:, 0] = sign*16+(points[:, 0]-sign*16)*1.17
@@ -100,8 +117,9 @@ class PrototypeTexture(ReferenceTexture):
         if component in (0, 2, 3):
             restored = xyz.copy()
             if component in (2, 3):
-                root = self.prototype_parts[component].vertices[:, 2].min()
-                restored[:, 2] = root+(restored[:, 2]-root)/.82
+                roof = roof_height(self.prototype_parts[0], xyz[:, 1])
+                restored[:, 2] = roof + (xyz[:, 2]-roof)/EAR_SCALE
+                restored[:, 0] += (-1 if component == 2 else 1)*EAR_INSET
             canonical = (restored-HEAD_POSITION)/HEAD_SCALE+HEAD_ANCHOR
         elif component == 1:
             canonical[:, 2] = xyz[:, 2]*54/BODY_HEIGHT

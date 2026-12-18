@@ -37,9 +37,9 @@ def primary_face(part,component):
     return max(range(len(part.faces)),key=lambda f: normal(part,f)@camera)
 
 
-def face_label(component,face,part,primary):
+def face_label(component,face,part,primary,keep_face=True):
     if component==0:
-        if face==primary: return 'FACE - KEEP'
+        if face==primary: return 'FACE - KEEP' if keep_face else 'FACE - REPAINT'
         n=normal(part,face)
         if n[2]>.6: return 'CROWN'
         if n[2]<-.6: return 'UNDERSIDE'
@@ -119,7 +119,7 @@ class SnapshotTexture(ReferenceTexture):
         return image,lo,hi,paper
 
 
-def prepare_page(parts,texture,name,components,cells,requested_scale,output,primary_faces=None):
+def prepare_page(parts,texture,name,components,cells,requested_scale,output,primary_faces=None,*,keep_face=True):
     atlas=np.full((SIZE[1],SIZE[0],3),255,dtype='uint8')
     guide=Image.new('RGB',SIZE,'white'); pen=ImageDraw.Draw(guide)
     layouts=[]; scale=requested_scale
@@ -153,7 +153,7 @@ def prepare_page(parts,texture,name,components,cells,requested_scale,output,prim
             world=barycentric(xy,paper[:3])@part.vertices[ids[:3]]
             atlas[pixels[:,1],pixels[:,0]]=texture.colors(component,face,world)
             pen.polygon([tuple(p) for p in poly],fill='#eee1c4' if face==primary else '#dddddd',outline='#808080',width=2)
-            pen.text(tuple(poly.mean(axis=0)),face_label(component,face,part,primary),fill='black',font_size=13,anchor='mm')
+            pen.text(tuple(poly.mean(axis=0)),face_label(component,face,part,primary,keep_face),fill='black',font_size=13,anchor='mm')
             if np.ptp(part.vertices[ids,2])>10:
                 direction=np.array([0.,0,1.])@np.linalg.pinv(part.vertices[ids[1:3]]-part.vertices[ids[0]])
                 direction=direction@(paper[1:3]-paper[0])@matrix.T
@@ -177,7 +177,7 @@ def prepare(source,work,new_pet=None):
     if new_pet is None: new_pet=source.resolve()==BUNDLED_TEMPLATE.resolve()
     save_snapshot(source,work/'baseline')
     parts,texture=load_snapshot(work/'baseline')
-    prepare_page(parts,texture,'head',[0],[(20,65,1516,1000)],5.15,work)
+    prepare_page(parts,texture,'head',[0],[(20,65,1516,1000)],5.15,work,keep_face=not new_pet)
     prepare_page(parts,texture,'body',[1,4,5],[(15,80,1000,980),(1030,80,1520,475),(1030,550,1520,980)],5.3,work)
     prepare_page(parts,texture,'extras',[2,3,6,7,8],[(20,65,500,490),(520,65,1000,490),(20,550,500,1000),(520,550,1000,1000),(1050,65,1516,1000)],4.75,work)
     (work/'painting-policy.json').write_text(json.dumps(dict(preserve_face=not new_pet),indent=2),encoding='utf-8')

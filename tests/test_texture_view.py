@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
 import numpy as np
@@ -13,6 +14,7 @@ from shapely.geometry import Polygon
 SCRIPTS = Path(__file__).resolve().parents[1] / "skills/slicecat/scripts"
 sys.path.insert(0, str(SCRIPTS))
 import reference_cat
+import painted_net
 
 
 # Supply a constant material and capture the actual canvas pixel buffer.
@@ -30,7 +32,16 @@ const textureImages=faces.map(()=>({complete:true,naturalWidth:1,width:1,height:
 
 class TextureViewTest(unittest.TestCase):
     def test_solid_material_covers_silhouette(self):
-        parts = reference_cat.make_model()
+        self.check_silhouette(reference_cat.make_model())
+
+    def test_compact_silhouette(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / 'baseline'
+            painted_net.save_snapshot(painted_net.BUNDLED_TEMPLATE, folder)
+            parts, _ = painted_net.load_snapshot(folder)
+            self.check_silhouette(parts)
+
+    def check_silhouette(self, parts):
         vertices = np.concatenate([part.vertices for part in parts])
         faces = []
         offset = 0

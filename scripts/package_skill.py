@@ -4,26 +4,37 @@ import argparse
 import os
 import tempfile
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'skills/slicecat'
 DEFAULT_OUTPUT = ROOT / 'output/SliceCat.skill'
+MANIFEST = (
+    'SKILL.md', 'agents/openai.yaml', 'requirements.txt',
+    'assets/cat_base.json', 'assets/cat_base.obj', 'assets/cat_base.pdf',
+    'assets/painted-template/cat.html', 'assets/painted-template/cat.json',
+    'assets/painted-template/cat.obj', 'assets/painted-template/metadata.json',
+    'assets/viewer.html', 'references/net-painting.md', 'references/photo-workflow.md',
+    'scripts/box_cat.py', 'scripts/color_reference.py', 'scripts/painted_net.py',
+    'scripts/photo_texture.py', 'scripts/reference_cat.py', 'scripts/run.py',
+    'scripts/texture_view.js',
+)
+TEXT_SUFFIXES = {'.md', '.yaml', '.txt', '.json', '.obj', '.html', '.py', '.js'}
 
 
 def source_files():
-    required = ['SKILL.md', 'agents/openai.yaml', 'requirements.txt',
-                'scripts/painted_net.py', 'references/net-painting.md',
-                'assets/painted-template/cat.html',
-                'assets/painted-template/cat.obj',
-                'assets/painted-template/cat.json']
-    for relative in required:
-        if not (SOURCE / relative).is_file():
-            raise FileNotFoundError(SOURCE / relative)
-    return [path for path in sorted(SOURCE.rglob('*'))
-            if path.is_file() and '__pycache__' not in path.parts
-            and path.suffix not in ('.pyc', '.pyo')
-            and path.name not in ('.DS_Store', 'Thumbs.db')]
+    files = [SOURCE / relative for relative in sorted(MANIFEST)]
+    for path in files:
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        if not path.resolve().is_relative_to(SOURCE.resolve()):
+            raise ValueError(f'File outside skill directory: {path}')
+    return files
+
+
+def payload(path):
+    data = path.read_bytes()
+    return data.replace(b'\r\n', b'\n') if path.suffix in TEXT_SUFFIXES else data
 
 
 def verify(output):
@@ -35,7 +46,7 @@ def verify(output):
         if sorted(archive.namelist()) != sorted(expected):
             raise ValueError('Archive contents are stale. Rebuild the skill.')
         for name, path in expected.items():
-            if archive.read(name) != path.read_bytes():
+            if archive.read(name) != payload(path):
                 raise ValueError(f'Archive is stale: {name}. Rebuild the skill.')
     return output
 
@@ -53,7 +64,11 @@ def package(output):
     try:
         with ZipFile(temporary, 'w', ZIP_DEFLATED) as archive:
             for path in files:
-                archive.write(path, Path(SOURCE.name) / path.relative_to(SOURCE))
+                # Fixed timestamp and permissions, independent of the checkout.
+                info = ZipInfo(f'{SOURCE.name}/{path.relative_to(SOURCE).as_posix()}')
+                info.create_system = 3
+                info.external_attr = 0o100644 << 16
+                archive.writestr(info, payload(path), compress_type=ZIP_DEFLATED)
         verify(temporary)
         os.replace(temporary, output)
     finally:

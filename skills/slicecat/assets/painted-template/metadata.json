@@ -1,8 +1,8 @@
 {
   "units": "mm",
-  "height_mm": 120,
+  "height_mm": 120.44,
   "components": 9,
-  "geometry_source": "approved compact model; anatomy texture revision",
+  "geometry_source": "scripts/grey_prototype.py make_prototype, fitted ear and tail joints",
   "physical_assembly_verified": false,
   "purpose": "shape and style reference; repaint every component and face for each new pet"
 }

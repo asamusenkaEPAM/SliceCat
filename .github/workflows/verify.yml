@@ -1,0 +1,36 @@
+name: Verify SliceCat
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install -r skills/slicecat/requirements.txt
+      - name: Ensure the PDF font is available
+        run: |
+          if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
+            sudo apt-get update
+            sudo apt-get install -y fonts-dejavu-core
+          fi
+      - run: python scripts/package_skill.py --check
+      - run: python -m unittest discover -s tests -v
+      - name: Render the packaged sample
+        run: |
+          python -m zipfile -e output/SliceCat.skill tmp/package
+          cd tmp/package
+          python slicecat/scripts/painted_net.py prepare --work work
+          for sheet in head body extras; do
+            cp "work/$sheet-before.png" "work/$sheet-painted.png"
+          done
+          python slicecat/scripts/painted_net.py render --work work --output result
+          for ext in pdf png html obj json; do test -s "result/cat.$ext"; done
+          test -s result/cat_base.pdf

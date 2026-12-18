@@ -6,6 +6,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
@@ -106,6 +107,19 @@ class PaintedNetTest(unittest.TestCase):
         _,texture=painted_net.load_painted_work(self.work)
         self.assertTrue(texture.keep_face)
         self.assertEqual(json.loads((self.work/'painting-policy.json').read_text())['preserve_face'],True)
+
+    def test_guide_follows_face_policy(self):
+        for name, source, flag, keep in [('bundled', None, None, False),
+                                         ('edit', self.root/'source', None, True),
+                                         ('new', self.root/'source', True, False)]:
+            work = self.root / name
+            with patch.object(painted_net, 'prepare_page') as prepare_page:
+                painted_net.prepare(source, work, flag)
+            policy = json.loads((work / 'painting-policy.json').read_text())
+            self.assertEqual(policy['preserve_face'], keep)
+            self.assertEqual(prepare_page.call_args_list[0].kwargs['keep_face'], keep)
+            self.assertEqual(painted_net.face_label(0, 1, self.parts[0], 1, keep),
+                             'FACE - KEEP' if keep else 'FACE - REPAINT')
 
 
 if __name__=='__main__': unittest.main()
