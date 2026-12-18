@@ -121,5 +121,55 @@ class PaintedNetTest(unittest.TestCase):
             self.assertEqual(painted_net.face_label(0, 1, self.parts[0], 1, keep),
                              'FACE - KEEP' if keep else 'FACE - REPAINT')
 
+    def test_native_resolution_and_pixel_centres(self):
+        texture = painted_net.PaintedTexture(self.parts, self.snapshot, self.work)
+        texture.registration['0'] = dict(matrix=np.eye(2), offset=[0, 0])
+        for scale in (1, 2):
+            data = np.zeros((1024*scale, 1536*scale, 3), dtype='uint8')
+            data[10, 20] = [210, 140, 70]
+            texture.sheets[0] = data
+            sample = texture.sample_paper(0, np.array([[20.5, 10.5]])/scale)
+            np.testing.assert_array_equal(sample, [[210, 140, 70]])
+
+    def test_wrong_aspect_ratio_is_not_stretched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            shutil.copy(self.work/'head-registration.json', work)
+            Image.new('RGB', (128, 128)).save(work/'head-painted.png')
+            with self.assertRaisesRegex(ValueError, 'head-painted.png.*3:2'):
+                painted_net.PaintedTexture(self.parts, self.snapshot, work)
+
+    def test_locked_face_anchors_both_folds_and_cut_edges(self):
+        texture = painted_net.PaintedTexture(self.parts, self.snapshot, self.work)
+        texture.sheets[0] = np.zeros((1024, 1536, 3), dtype='uint8')
+        part = self.parts[0]
+        locked = texture.locked_face
+        kinds = set()
+        for edge, faces in base.topology(part).items():
+            if locked not in faces:
+                continue
+            adjacent = next(f for f in faces if f != locked)
+            kinds.add(edge in part.seams)
+            a, b = edge
+            points = np.linspace(part.flat[adjacent][a], part.flat[adjacent][b], 21)[2:-2]
+            xyz = np.linspace(part.vertices[a], part.vertices[b], 21)[2:-2]
+            expected = self.snapshot.colors(0, locked, xyz)
+            actual = texture.paper_colors(0, adjacent, points)
+            np.testing.assert_allclose(actual, expected, atol=1)
+        self.assertEqual(kinds, {False, True})
+
+    def test_report_finds_discontinuous_baked_edges(self):
+        part = self.parts[2]
+        fixture = FixtureTexture([part])
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            report = painted_net.check_edges(fixture, output)
+            self.assertEqual(json.loads((output/'texture-check.json').read_text(encoding='utf-8')), report)
+            self.assertGreater(report['warnings'], 0)
+            self.assertEqual(len(report['edges']), len(base.topology(part)))
+            self.assertEqual({r['kind'] for r in report['edges']}, {'fold', 'cut'})
+            with Image.open(output/'texture-check.png') as image:
+                image.verify()
+
 
 if __name__=='__main__': unittest.main()

@@ -376,36 +376,108 @@ def draw_net(pdf,part,part_id,convert,texture=None):
         pdf.restoreState()
 
 
-def tail_joint(parts):
-    """Return the rear elevation only for templates with a fitted tail base."""
-    body, tail = parts[1], parts[8]
-    for ids in body.faces:
-        back = body.vertices[ids]
-        normal = np.cross(back[1]-back[0], back[2]-back[0])
+def joint_diagram(parts, parent, children, right, up):
+    """Project the actual coplanar contact areas onto a named view of a panel."""
+    axes = np.array([right, up], dtype=float)
+    camera = np.cross(*axes)
+    support = parts[parent-1]
+    for ids in support.faces:
+        panel = support.vertices[ids]
+        normal = np.cross(panel[1]-panel[0], panel[2]-panel[0])
         normal /= np.linalg.norm(normal)
-        if normal[1] < .9:
+        if normal @ camera < .9:
             continue
-        for face in tail.faces:
-            joint = tail.vertices[face]
-            if np.allclose((joint-back[0]) @ normal, 0, atol=1e-6):
-                # Looking from behind, positive X is on the viewer's left.
-                axes = np.array([[-1, 0, 0], [0, 0, 1]])
-                return back @ axes.T, joint @ axes.T
+        outline = Polygon(panel @ axes.T)
+        contacts = {}
+        for number in children:
+            child = parts[number-1]
+            for face in child.faces:
+                points = child.vertices[face]
+                if np.max(abs((points-panel[0]) @ normal)) > 1e-6:
+                    continue
+                patch = outline.intersection(Polygon(points @ axes.T))
+                if patch.geom_type == 'Polygon' and patch.area > 1:
+                    contacts[number] = patch
+                    break
+        if len(contacts) == len(children):
+            return outline, contacts
     return None
 
 
-def draw_tail_joint(pdf, joint):
-    back, patch = joint
-    scale = min(52 / np.ptp(back[:, 0]), 46 / np.ptp(back[:, 1]))
-    offset = [60, 216] - scale * back.mean(axis=0)
+def assembly_views(parts):
+    x, y, z = np.eye(3)
+    # Each pair of axes gives screen right and up for the named view.
+    specs = [
+        ("Лапы · спереди", "Подошвы на одном уровне", 2, [5, 6], x, z),
+        ("Левое бедро", "Мордочка справа", 2, [7], -y, z),
+        ("Правое бедро", "Мордочка слева", 2, [8], y, z),
+        ("Голова · снизу", "Край мордочки вверху", 1, [2], x, -y),
+        ("Уши · сверху", "Мордочка внизу", 1, [3, 4], x, y),
+        ("Хвост · сзади", "Скошенный торец к спине", 2, [9], -x, z),
+    ]
+    views = []
+    for title, hint, parent, children, right, up in specs:
+        diagram = joint_diagram(parts, parent, children, right, up)
+        if diagram is None:
+            return []  # Older snapshots may lack flush joints.
+        views.append((title, hint, *diagram))
+    return views
+
+
+def draw_assembly(pdf, views, preview_path, height, head_width):
     pdf.saveState()
-    pdf.setLineWidth(.3)
-    pdf.drawPath(pdf_path(pdf, back*scale + offset))
-    pdf.setFillGray(.78)
-    pdf.drawPath(pdf_path(pdf, patch*scale + offset), fill=1)
-    pdf.setFillGray(0)
-    caption(pdf, 60, 244, "Спина · вид сзади", 9, center=True)
-    caption(pdf, 60, 187, "Серым отмечено основание хвоста", 8, center=True)
+    pdf.setFillColorRGB(.10, .22, .24)
+    caption(pdf, 15, 278, "Сборка кота", 19)
+    caption(pdf, 113, 279, f"9 деталей   /   высота {height:.0f} мм   /   голова {head_width:.0f} мм", 9)
+    pdf.setStrokeColorRGB(.56, .66, .66)
+    pdf.setLineWidth(.25)
+    pdf.line(15, 272, 195, 272)
+    pdf.drawImage(ImageReader(str(preview_path)), 15, 204, 98, 61,
+                  preserveAspectRatio=True, anchor='c')
+    caption(pdf, 119, 258, "Подготовка", 12)
+    lines = [
+        "Вырежьте по сплошным линиям.",
+        "Продавите пунктир тупым концом",
+        "инструмента и согните бумагу.",
+        "",
+        "Соберите каждую деталь отдельно.",
+        "Клапаны приклейте изнутри к рёбрам",
+        "с теми же номерами на белой схеме.",
+        "",
+        "Поставьте туловище 2 широкой",
+        "стороной вниз. Сначала примерьте",
+        "остальные детали без клея.",
+    ]
+    for row, line in enumerate(lines):
+        caption(pdf, 119, 250-row*4.45, line, 9)
+    caption(pdf, 15, 192, "Куда приклеить детали", 13)
+    caption(pdf, 15, 185, "Серым показаны места склейки. Цифра указывает, какую деталь приложить.", 9)
+    for i, (title, hint, outline, contacts) in enumerate(views):
+        x, y = 44 + 61*(i % 3), 147 - 71*(i // 3)
+        pdf.saveState()
+        pdf.setLineWidth(.22)
+        pdf.line(x-29, y+32, x+29, y+32)
+        caption(pdf, x, y+25, title, 10, center=True)
+        low, high = np.asarray(outline.bounds).reshape(2, 2)
+        scale = min(np.array([47., 38.]) / (high-low))
+        offset = [x, y+1] - scale*(high+low)/2
+        pdf.setStrokeColorRGB(.12, .23, .25)
+        pdf.setLineWidth(.35)
+        border = np.array(outline.exterior.coords)*scale + offset
+        pdf.drawPath(pdf_path(pdf, border))
+        for number, patch in contacts.items():
+            pdf.setFillGray(.78)
+            pdf.setLineWidth(.22)
+            pdf.drawPath(pdf_path(pdf, np.array(patch.exterior.coords)*scale + offset), fill=1)
+            px, py = np.array(patch.centroid.coords[0])*scale + offset
+            pdf.setFillGray(.08)
+            caption(pdf, px, py-1.25, str(number), 10, center=True)
+        pdf.setFillColorRGB(.16, .27, .29)
+        caption(pdf, x, y-24, hint, 8.5, center=True)
+        pdf.restoreState()
+    pdf.line(15, 43, 195, 43)
+    caption(pdf, 15, 35, "Низ головы приклейте к шее. Уши разверните острыми краями наружу, хвост направьте вверх.", 9)
+    caption(pdf, 15, 29, "Левую и правую стороны определяйте по виду спереди. Схемы показаны в разном масштабе.", 8.5)
     pdf.restoreState()
 
 
@@ -428,34 +500,32 @@ def export_pdf(path,parts,placements,preview_path,texture=None,assembly_verified
         caption(pdf,15,13,"7–8 — бёдра, 9 — хвост. Места соединения деталей показаны на схеме сборки.",8)
         pdf.showPage()
     pdf.scale(mm,mm)
-    caption(pdf,15,282,"Сборка базовой модели",17)
-    vertices = np.concatenate([part.vertices for part in parts])
-    height = np.ptp(vertices[:,2])
-    head_width = np.ptp(parts[0].vertices[:,0])
-    caption(pdf,15,274,f"Высота {height:.0f} мм. Ширина головы {head_width:.0f} мм. Девять объёмных деталей.",9)
-    with Image.open(preview_path) as im:
-        width,height=im.size
-    pdf.drawImage(ImageReader(str(preview_path)),19,134,86,86*height/width)
-    joint = tail_joint(parts)
-    if joint is not None and 134 + 86*height/width < 185:
-        draw_tail_joint(pdf, joint)
-    for i,part in enumerate(parts):
-        caption(pdf,115,245-i*9,f"{i+1}. {part.name}",9)
-    instructions=[
-        "1. Вырежьте все детали. Продавите линии сгиба тупым инструментом.",
-        "2. Соберите каждую деталь, подклеивая клапаны с изнанки к парным номерам.",
-        "3. Поставьте тело широкой стороной вниз. Узкий верх служит шеей.",
-        "4. Приклейте лапы 5–6 спереди по краям, плоскими подошвами на стол.",
-        "5. Приклейте бёдра 7–8 к бокам тела, сдвинув их назад.",
-        "6. Приклейте голову нижней гранью к шее. Большая грань — мордочка.",
-        "7. Уши 3–4 приклейте основаниями к крыше головы, острыми краями наружу.",
-        ("8. Приклейте хвост 9 длинным скошенным основанием к спине, кончиком вверх."
-         if joint is not None else
-         "8. Хвост 9 закрепите нижней частью сбоку сзади, свободным концом вверх."),
-        "Сначала примерьте детали без клея по изображению и проверьте опору лап.",
-    ]
-    for i,line in enumerate(instructions):
-        caption(pdf,15,115-i*9,line,9)
+    height = np.ptp(np.concatenate([p.vertices for p in parts])[:, 2])
+    head_width = np.ptp(parts[0].vertices[:, 0])
+    views = assembly_views(parts)
+    if views:
+        draw_assembly(pdf, views, preview_path, height, head_width)
+    else:
+        caption(pdf,15,282,"Сборка базовой модели",17)
+        caption(pdf,15,274,f"Высота {height:.0f} мм. Ширина головы {head_width:.0f} мм. Девять объёмных деталей.",9)
+        with Image.open(preview_path) as im:
+            width,height=im.size
+        pdf.drawImage(ImageReader(str(preview_path)),19,134,86,86*height/width)
+        for i,part in enumerate(parts):
+            caption(pdf,115,245-i*9,f"{i+1}. {part.name}",9)
+        instructions=[
+            "1. Вырежьте все детали. Продавите линии сгиба тупым инструментом.",
+            "2. Соберите каждую деталь, подклеивая клапаны с изнанки к парным номерам.",
+            "3. Поставьте тело широкой стороной вниз. Узкий верх служит шеей.",
+            "4. Приклейте лапы 5–6 спереди по краям, плоскими подошвами на стол.",
+            "5. Приклейте бёдра 7–8 к бокам тела, сдвинув их назад.",
+            "6. Приклейте голову нижней гранью к шее. Большая грань — мордочка.",
+            "7. Уши 3–4 приклейте основаниями к крыше головы, острыми краями наружу.",
+            "8. Хвост 9 закрепите нижней частью сбоку сзади, свободным концом вверх.",
+            "Сначала примерьте детали без клея по изображению и проверьте опору лап.",
+        ]
+        for i,line in enumerate(instructions):
+            caption(pdf,15,115-i*9,line,9)
     footer = ("Пары номеров смотрите на белой схеме cat_base.pdf. Положение деталей совпадает."
               if texture else ("Форма проверена пробной бумажной сборкой в проекте. Печатайте в масштабе 100%."
                                if assembly_verified else "Новый прототип: нужна пробная сборка. Печатайте в масштабе 100%."))

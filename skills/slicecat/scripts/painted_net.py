@@ -21,6 +21,8 @@ from color_reference import ReferenceTexture,viewer
 from photo_texture import grid,image_samples,barycentric
 
 SIZE=(1536,1024)
+EDGE_SAMPLES = 101
+EDGE_WARNING = 12
 BUNDLED_TEMPLATE=Path(__file__).resolve().parents[1]/'assets/painted-template'
 LABELS={0:'HEAD',1:'TORSO',2:'LEFT EAR',3:'RIGHT EAR',4:'LEFT FRONT PAW',
         5:'RIGHT FRONT PAW',6:'LEFT HAUNCH',7:'RIGHT HAUNCH',8:'TAIL'}
@@ -187,17 +189,27 @@ class PaintedTexture(ReferenceTexture):
     def __init__(self,parts,source,work,keep_face=True):
         self.parts=parts; self.source=source; self.registration={}; self.sheets={}
         self.keep_face=keep_face
+        self.sides = [base.topology(part) for part in parts]
         self.locked_face=primary_face(parts[0],0)
         self.protected_faces={(0,self.locked_face)} if keep_face else set()
         for name in ('head','body','extras'):
             reg=json.loads((work/(name+'-registration.json')).read_text(encoding='utf-8'))
-            image=np.asarray(Image.open(work/(name+'-painted.png')).convert('RGB').resize(SIZE,Image.Resampling.LANCZOS))
+            path = work / (name+'-painted.png')
+            with Image.open(path) as canvas:
+                ratio = canvas.width * SIZE[1] / (canvas.height * SIZE[0])
+                if abs(ratio-1) > .01:
+                    raise ValueError(f'{path.name}: expected a 3:2 canvas, got {canvas.width}x{canvas.height}')
+                image = np.asarray(canvas.convert('RGB'))
             for c,info in reg.items(): self.registration[c]=info; self.sheets[int(c)]=image
         if set(map(int,self.registration))!=set(range(9)): raise ValueError('Atlas registration must cover all nine components.')
 
     def sample_paper(self,component,points):
         info=self.registration[str(component)]
-        return image_samples(self.sheets[component],points@np.asarray(info['matrix']).T+info['offset'])
+        image = self.sheets[component]
+        xy = points @ np.asarray(info['matrix']).T + info['offset']
+        # Atlas coordinates describe pixel boundaries. SciPy indexes their centres.
+        scale = np.array(image.shape[1::-1]) / SIZE
+        return image_samples(image, xy*scale - .5)
 
     def safe_sample(self, component, face, points):
         """Keep filtering inside the exact polygon despite generator edge drift."""
@@ -208,47 +220,69 @@ class PaintedTexture(ReferenceTexture):
             return self.source.colors(component,face,world).astype(float)
         center = polygon.mean(axis=0)
         points = points.copy()
+        edges = [tuple(sorted(pair)) for pair in base.face_edges(part.faces[face])]
         for _ in range(2):
-            for a,b in zip(polygon,np.roll(polygon,-1,axis=0)):
+            for edge, a, b in zip(edges, polygon, np.roll(polygon,-1,axis=0)):
+                # A fold has artwork on both sides. Only cuts border the white canvas.
+                inset = .45 if edge in part.seams else 0.
                 tangent = (b-a)/np.linalg.norm(b-a)
                 inward = np.array([-tangent[1],tangent[0]])
                 if (center-a)@inward < 0:
                     inward *= -1
                 distance = (points-a)@inward
-                points += np.maximum(.45-distance,0)[:,None]*inward
+                points += np.maximum(inset-distance,0)[:,None]*inward
         return self.sample_paper(component,points).astype(float)
 
+    def shared_color(self, component, faces, vertices, t=None):
+        """Read the same physical edge (or corner) in each incident face."""
+        locked = [f for f in faces if (component, f) in self.protected_faces]
+        samples = []
+        for f in locked or faces:
+            flat = self.parts[component].flat[f]
+            a = flat[vertices[0]]
+            points = a[None, :] if t is None else a + t[:, None]*(flat[vertices[1]]-a)
+            samples.append(self.safe_sample(component, f, points))
+        return np.mean(samples, axis=0)
+
     def paper_colors(self, component, face, points):
-        """Give paired cut edges the same colour within a narrow 1 mm band."""
+        """Blend only the narrow border, anchoring protected faces and corners."""
         part = self.parts[component]
-        color = self.safe_sample(component,face,points)
-        total = np.zeros_like(color); weights = np.zeros(len(points))
-        for edge in part.seams:
-            a,b = edge
-            if a not in part.flat[face] or b not in part.flat[face]:
+        color = self.safe_sample(component, face, points)
+        if (component, face) in self.protected_faces:
+            return color
+        total = np.zeros_like(color)
+        weights = np.zeros(len(points))
+        for a, b in base.face_edges(part.faces[face]):
+            edge = tuple(sorted((a, b)))
+            faces = self.sides[component][edge]
+            locked = any((component, f) in self.protected_faces for f in faces)
+            width = 1.0 if edge in part.seams or locked else .45
+            p, q = part.flat[face][a], part.flat[face][b]
+            length = np.linalg.norm(q-p)
+            along = np.clip((points-p) @ (q-p) / length**2, 0, 1)
+            distance = np.linalg.norm(points - (p + along[:, None]*(q-p)), axis=1)
+            active = distance < width
+            if not active.any():
                 continue
-            neighbours = [f for f,ids in enumerate(part.faces) if a in ids and b in ids]
-            if face not in neighbours:
-                continue
-            p,q = np.array([part.flat[face][v] for v in edge])
-            t = np.clip((points-p)@(q-p)/np.sum((q-p)**2),0,1)
-            distance = np.linalg.norm(points-(p+t[:,None]*(q-p)),axis=1)
-            weight = np.clip(1-distance/1.0,0,1)
-            if not weight.any():
-                continue
-            target = np.zeros_like(color)
-            for f in neighbours:
-                u,v = np.array([part.flat[f][j] for j in edge])
-                target += self.safe_sample(component,f,u+t[:,None]*(v-u)) / 2
-            protected=[f for f in neighbours if (component,f) in self.protected_faces]
-            if protected:
-                protected_face=protected[0]
-                u,v=np.array([part.flat[protected_face][j] for j in edge])
-                target=self.safe_sample(component,protected_face,u+t[:,None]*(v-u))
-            total += target*weight[:,None]; weights += weight
+            t = along[active]
+            target = self.shared_color(component, faces, (a, b), t)
+            # Multiple edges meet at a vertex. Use one endpoint colour for all
+            # of them, unless a locked face supplies the full edge directly.
+            if not locked:
+                for vertex, offset in ((a, t*length), (b, (1-t)*length)):
+                    near = offset < 1
+                    if near.any():
+                        incident = [f for f, ids in enumerate(part.faces) if vertex in ids]
+                        corner = self.shared_color(component, incident, (vertex,))
+                        target[near] += (corner-target[near]) * (1-offset[near, None])
+            # Keep the first texel constant across the join for bilinear filtering.
+            u = np.clip((width-distance[active])/(width-.1), 0, 1)
+            weight = u*u*(3-2*u)
+            total[active] += target*weight[:, None]
+            weights[active] += weight
         active = weights > 0
-        mix = np.minimum(weights[active],1)[:,None]
-        color[active] = color[active]*(1-mix)+(total[active]/weights[active,None])*mix
+        mix = np.minimum(weights[active], 1)[:, None]
+        color[active] += (total[active]/weights[active, None]-color[active])*mix
         return color
 
     @lru_cache(maxsize=96)
@@ -259,7 +293,8 @@ class PaintedTexture(ReferenceTexture):
         lo,hi=paper.min(axis=0),paper.max(axis=0); size=np.maximum(2,np.ceil((hi-lo)*10).astype(int))
         xy=(grid(0,0,*size)+.5)/size; points=lo+xy*(hi-lo); points[:,1]=hi[1]-xy[:,1]*(hi[1]-lo[1])
         rgb=self.paper_colors(component,face,points)
-        return Image.fromarray(rgb.reshape(size[1],size[0],3).astype('uint8')),lo,hi,paper
+        pixels = np.clip(np.rint(rgb), 0, 255).astype('uint8')
+        return Image.fromarray(pixels.reshape(size[1],size[0],3)),lo,hi,paper
 
 
 def load_painted_work(work,keep_face=None):
@@ -271,11 +306,80 @@ def load_painted_work(work,keep_face=None):
     return parts,PaintedTexture(parts,source,work,keep_face)
 
 
+def edge_samples(texture, component, face, edge, offsets, count=EDGE_SAMPLES):
+    """Sample inward from the same ordered endpoints on either side of a join."""
+    image, lo, hi, panel = texture.face_map(component, face)
+    flat = texture.parts[component].flat[face]
+    a, b = (flat[v] for v in edge)
+    inward = np.array([a[1]-b[1], b[0]-a[0]])
+    inward /= np.linalg.norm(inward)
+    if (panel.mean(axis=0)-a) @ inward < 0:
+        inward *= -1
+    points = np.linspace(a, b, count)[None, :, :] + np.asarray(offsets)[:, None, None]*inward
+    valid = contains_xy(Polygon(panel).buffer(1e-6), points[..., 0], points[..., 1])
+    uv = (points.reshape(-1, 2)-lo)/(hi-lo)
+    uv[:, 1] = 1-uv[:, 1]
+    rgb = image_samples(np.asarray(image), uv*image.size-.5)
+    return rgb.reshape(len(offsets), count, 3), valid
+
+
+def check_edges(texture, output):
+    """Measure baked edge colours and show the most contrasting nearby markings."""
+    rows = []
+    for c, part in enumerate(texture.parts):
+        for edge, faces in base.topology(part).items():
+            (first, mask_a), (second, mask_b) = [
+                edge_samples(texture, c, f, edge, [0, 1]) for f in faces]
+            delta = np.abs(first.astype(float)-second).mean(axis=2)
+            nearby = delta[1, mask_a[1] & mask_b[1]]
+            seam = part.seams.get(edge)
+            rows.append(dict(part=c+1, name=part.name, faces=faces, vertices=list(edge),
+                             kind='cut' if seam else 'fold', seam=f'{c+1}.{seam}' if seam else None,
+                             mean_rgb=round(float(delta[0].mean()), 3),
+                             p95_rgb=round(float(np.percentile(delta[0], 95)), 3),
+                             nearby_p95=round(float(np.percentile(nearby, 95)), 3) if nearby.size else None))
+    rows.sort(key=lambda r: (r['p95_rgb'] > EDGE_WARNING, r['nearby_p95'] or 0), reverse=True)
+    warnings = sum(r['p95_rgb'] > EDGE_WARNING for r in rows)
+    report = dict(samples_per_edge=EDGE_SAMPLES, warning_above_p95=EDGE_WARNING,
+                  warnings=warnings, edges=rows)
+    (output/'texture-check.json').write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
+    if warnings:
+        print(f'Inspect {warnings} joins in texture-check.json and texture-check.png')
+
+    # The horizontal centre of each strip is the physical seam. Mask pixels
+    # beyond the panel, especially at acute corners of ears and the tail.
+    sheet = Image.new('RGB', (940, 90+len(rows[:10])*104), '#f5f3ef')
+    pen = ImageDraw.Draw(sheet)
+    pen.text((24, 18), 'Texture check   /   10 joins to inspect', fill='#233b40', font_size=24)
+    pen.text((24, 53), 'Each strip shows 2 mm on either side. Triangles mark the join. Face IDs match cat.json.',
+             fill='#425c62', font_size=16)
+    for i, row in enumerate(rows[:10]):
+        c = row['part']-1
+        y = 90+104*i
+        strips = []
+        for face in row['faces']:
+            rgb, valid = edge_samples(texture, c, face, row['vertices'], np.linspace(.05, 2, 20), count=606)
+            rgb[~valid] = [230, 228, 224]
+            strips.append(rgb)
+        strip = Image.fromarray(np.vstack((strips[0][::-1], strips[1])))
+        sheet.paste(strip.resize((606, 80), Image.Resampling.BILINEAR), (298, y))
+        pen.text((24, y+6), LABELS[c], fill='#233b40', font_size=17)
+        a, b = row['faces']
+        join = row['seam'] or 'fold'
+        pen.text((24, y+31), f'{join}   /   faces {a} + {b}', fill='#425c62', font_size=15)
+        pen.text((24, y+54), f"Edge P95   {row['p95_rgb']:.1f} / 255", fill='#425c62', font_size=15)
+        for x, direction in ((296, -1), (906, 1)):
+            pen.polygon([(x, y+40), (x+direction*9, y+35), (x+direction*9, y+45)], fill='#af502d')
+    sheet.save(output/'texture-check.png')
+    return report
+
+
 def render(work,output,keep_face=None):
     if output.exists(): raise ValueError('Choose a new output directory.')
     parts,texture=load_painted_work(work,keep_face)
     output.mkdir(parents=True)
     texture.preview(output/'cat.png')
+    check_edges(texture, output)
     placements=base.packing(parts)
     base.export_obj(output/'cat.obj',parts,placements); base.export_mapping(output/'cat.json',parts,placements)
     viewer(output/'cat.html',texture,Path(__file__).resolve().parents[1]/'assets/viewer.html',output/'cat.obj')

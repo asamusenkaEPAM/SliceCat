@@ -34,3 +34,5 @@ jobs:
           python slicecat/scripts/painted_net.py render --work work --output result
           for ext in pdf png html obj json; do test -s "result/cat.$ext"; done
           test -s result/cat_base.pdf
+          test -s result/texture-check.png
+          python -c "import json; data=json.load(open('result/texture-check.json', encoding='utf-8')); assert len(data['edges']) == 119 and data['warnings'] == 0"

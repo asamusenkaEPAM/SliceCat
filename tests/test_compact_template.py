@@ -90,14 +90,20 @@ class CompactTemplateTest(unittest.TestCase):
             self.assertTrue(any(np.max(distances[ids]) < 1e-6 and
                                 np.any(np.max(abs(distances[ids]), axis=0) < 1e-6)
                                 for ids in part.faces))
-        back, patch_xy = base.tail_joint(self.parts)
-        self.assertTrue(Polygon(back).contains(Polygon(patch_xy)))
+        views = base.assembly_views(self.parts)
+        self.assertEqual([list(view[3]) for view in views], [[5, 6], [7], [8], [2], [3, 4], [9]])
+        for _, _, panel, patches in views:
+            for patch in patches.values():
+                self.assertTrue(panel.buffer(1e-6).covers(patch))
+                self.assertGreater(patch.area, 50)
+        self.assertLess(views[0][3][5].centroid.x, views[0][3][6].centroid.x)
+        self.assertLess(views[5][3][9].centroid.x, views[5][2].centroid.x)
 
     def test_print_layout_and_seam_numbers(self):
         legacy = base.make_model()
         for part in legacy:
             base.unfold(part)
-        self.assertIsNone(base.tail_joint(legacy))
+        self.assertFalse(base.assembly_views(legacy))
         for parts in (self.parts, legacy):
             pages = defaultdict(list)
             for page, x, y, i, rotated in base.packing(parts):
