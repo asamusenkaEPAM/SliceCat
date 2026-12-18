@@ -14,15 +14,18 @@ from pathlib import Path
 import numpy as np
 from PIL import Image,ImageDraw
 from shapely import contains_xy
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, box
+from shapely.ops import polylabel
 
 import reference_cat as base
+import portrait
 from color_reference import ReferenceTexture,viewer
 from photo_texture import grid,image_samples,barycentric
 
 SIZE=(1536,1024)
 EDGE_SAMPLES = 101
 EDGE_WARNING = 12
+PIXELS_PER_MM = 10
 BUNDLED_TEMPLATE=Path(__file__).resolve().parents[1]/'assets/painted-template'
 LABELS={0:'HEAD',1:'TORSO',2:'LEFT EAR',3:'RIGHT EAR',4:'LEFT FRONT PAW',
         5:'RIGHT FRONT PAW',6:'LEFT HAUNCH',7:'RIGHT HAUNCH',8:'TAIL'}
@@ -39,18 +42,72 @@ def primary_face(part,component):
     return max(range(len(part.faces)),key=lambda f: normal(part,f)@camera)
 
 
-def face_label(component,face,part,primary,keep_face=True):
-    if component==0:
-        if face==primary: return 'FACE - KEEP' if keep_face else 'FACE - REPAINT'
-        n=normal(part,face)
-        if n[2]>.6: return 'CROWN'
-        if n[2]<-.6: return 'UNDERSIDE'
-        return 'BACK' if n[1]>.6 else 'CHEEK'
-    if component in (2,3): return 'INNER EAR' if face==primary else 'OUTER FUR'
-    if component in (6,7): return 'THIGH' if abs(normal(part,face)[0])>.8 else ('HAUNCH REAR' if normal(part,face)[1]>.7 else 'FUR')
-    if component==1: return 'CHEST' if face==primary else ('BODY BACK' if normal(part,face)[1]>.7 else ('BODY SIDE' if abs(normal(part,face)[0])>.8 else 'HIDDEN'))
-    if component in (4,5): return 'PAW FRONT' if face==primary else 'FUR'
-    return 'TAIL FUR'
+def face_label(component, face, part, primary, keep_face=True):
+    n = normal(part, face)
+    if component == 0:
+        if face == primary:
+            return 'FACE - KEEP' if keep_face else 'FACE - REPAINT'
+        if n[2] > .6:
+            return 'CROWN'
+        if n[2] < -.6:
+            return 'UNDERSIDE'
+        return 'BACK' if n[1] > .6 else ('L CHEEK' if n[0] < 0 else 'R CHEEK')
+    if component in (2, 3):
+        if face == primary:
+            return 'INNER'
+        return 'BASE' if n[2] < -.9 else 'FUR'
+    if component == 8:
+        ids = part.faces[face]
+        if min(ids) >= 5:
+            return 'TIP'
+        return 'BASE' if max(ids) < 5 else 'TAIL'
+    if n[2] < -.9:
+        return 'SOLE' if component != 1 else 'BASE'
+    if n[2] > .9:
+        return 'NECK' if component == 1 else 'TOP'
+    if component == 1:
+        if face == primary:
+            return 'CHEST'
+        return 'BACK' if n[1] > .7 else ('L SIDE' if n[0] < 0 else 'R SIDE')
+    if component in (4, 5):
+        if face == primary:
+            return 'PAW FRONT'
+        if n[1] > .8:
+            return 'BASE'
+        return 'OUT' if (component == 4) == (n[0] < 0) else 'IN'
+    if face == primary:
+        return 'THIGH'
+    if abs(n[0]) > .8:
+        return 'BASE'
+    return 'REAR' if n[1] > 0 else 'FRONT'
+
+
+def annotate_panel(pen, poly, label, direction):
+    """Keep lettering and the upright marker inside each facet."""
+    region = Polygon(poly).buffer(-2)
+    if region.is_empty:
+        return
+    center = poly.mean(axis=0)
+    inset = polylabel(region, tolerance=1.0)
+    anchors = [center, np.array(inset.coords[0])]
+    for size in (14, 12, 10):
+        for point in anchors:
+            bounds = pen.textbbox(tuple(point), label, font_size=size, anchor='mm')
+            text_box = box(*bounds)
+            if not region.covers(text_box):
+                continue
+            pen.text(tuple(point), label, font_size=size, anchor='mm', fill='#26383b')
+            if direction is None:
+                return
+            side = np.array([-direction[1], direction[0]])
+            for distance in (23, 17, -18, 36, -36, 48):
+                tip = point + distance*direction
+                arrow = [tip, tip-10*direction-4*side, tip-10*direction+4*side]
+                marker = Polygon(arrow)
+                if region.covers(marker) and marker.distance(text_box) > 2:
+                    pen.polygon(list(map(tuple, arrow)), fill='#08766b')
+                    return
+            return
 
 
 def save_snapshot(source,folder):
@@ -124,6 +181,8 @@ class SnapshotTexture(ReferenceTexture):
 def prepare_page(parts,texture,name,components,cells,requested_scale,output,primary_faces=None,*,keep_face=True):
     atlas=np.full((SIZE[1],SIZE[0],3),255,dtype='uint8')
     guide=Image.new('RGB',SIZE,'white'); pen=ImageDraw.Draw(guide)
+    pen.text((SIZE[0]-18, 12), 'L / R from the front     |     Triangle = up or toward tail tip     |     Blue = base or sole',
+             fill='#29545b', font_size=15, anchor='rt')
     layouts=[]; scale=requested_scale
     for component,cell in zip(components,cells):
         part=parts[component]
@@ -154,18 +213,35 @@ def prepare_page(parts,texture,name,components,cells,requested_scale,output,prim
             xy=(pixels+.5-offset)@np.linalg.inv(matrix).T
             world=barycentric(xy,paper[:3])@part.vertices[ids[:3]]
             atlas[pixels[:,1],pixels[:,0]]=texture.colors(component,face,world)
-            pen.polygon([tuple(p) for p in poly],fill='#eee1c4' if face==primary else '#dddddd',outline='#808080',width=2)
-            pen.text(tuple(poly.mean(axis=0)),face_label(component,face,part,primary,keep_face),fill='black',font_size=13,anchor='mm')
-            if np.ptp(part.vertices[ids,2])>10:
-                direction=np.array([0.,0,1.])@np.linalg.pinv(part.vertices[ids[1:3]]-part.vertices[ids[0]])
-                direction=direction@(paper[1:3]-paper[0])@matrix.T
-                if np.linalg.norm(direction)>1e-6:
-                    direction/=np.linalg.norm(direction)
-                    center=poly.mean(axis=0); tip=center+direction*36
-                    side=np.array([-direction[1],direction[0]])
-                    pen.line([tuple(center+direction*17),tuple(tip)],fill='#34656c',width=3)
-                    pen.polygon([tuple(tip),tuple(tip-direction*9+side*4),tuple(tip-direction*9-side*4)],fill='#34656c')
-                    pen.text(tuple(tip),'UP',fill='#34656c',font_size=11)
+            label = face_label(component, face, part, primary, keep_face)
+            fill = '#e1e6e5'
+            if label in ('BASE', 'SOLE', 'NECK'):
+                fill = '#b7cfdf'
+            elif label == 'INNER':
+                fill = '#f3c5ba'
+            elif face == primary and component != 8:
+                fill = '#f3dfb4'
+            pen.polygon(list(map(tuple, poly)), fill=fill, outline='#526467', width=2)
+            xyz = part.vertices[ids]
+            direction = None
+            if label not in ('BASE', 'SOLE', 'NECK', 'TOP', 'TIP') and np.ptp(xyz[:, 2]) > 8:
+                axis = np.array([0., 0., 1.])
+                if component == 8:
+                    axis = part.vertices[5:].mean(axis=0)-part.vertices[:5].mean(axis=0)
+                arrow = axis @ np.linalg.pinv(xyz[1:3]-xyz[0]) @ (poly[1:3]-poly[0])
+                if np.linalg.norm(arrow) > 1e-6:
+                    direction = arrow / np.linalg.norm(arrow)
+            if label == 'PAW FRONT':
+                # The bottom fifth of the upright panel is the toe area.
+                feet = poly[xyz[:, 2] < xyz[:, 2].mean()]
+                top = poly[xyz[:, 2] > xyz[:, 2].mean()]
+                if len(feet) == len(top) == 2:
+                    feet = feet[np.argsort(feet[:, 0])]
+                    top = top[np.argsort(top[:, 0])]
+                    toes = np.vstack((feet, (.79*feet + .21*top)[::-1]))
+                    pen.polygon(list(map(tuple, toes)), fill='#edbe83', outline='#526467')
+                    annotate_panel(pen, toes, 'TOES', None)
+            annotate_panel(pen, poly, label, direction)
         pen.text((cell[0],cell[1]-28),LABELS[component],fill='black',font_size=20)
     image=Image.fromarray(atlas); painter=ImageDraw.Draw(image)
     for c,cell in zip(components,cells): painter.text((cell[0],cell[1]-28),LABELS[c],fill='#555555',font_size=20)
@@ -173,12 +249,17 @@ def prepare_page(parts,texture,name,components,cells,requested_scale,output,prim
     (output/(name+'-registration.json')).write_text(json.dumps(metadata,indent=2),encoding='utf-8')
 
 
-def prepare(source,work,new_pet=None):
+def prepare(source,work,new_pet=None,annotation=None):
     if work.exists(): raise ValueError('Choose a new work directory.')
     source=BUNDLED_TEMPLATE if source is None else Path(source)
     if new_pet is None: new_pet=source.resolve()==BUNDLED_TEMPLATE.resolve()
+    if annotation is not None and not new_pet:
+        raise ValueError('Photo landmarks require a new pet. Use --new-pet for a custom source.')
+    targets = portrait.targets(annotation) if new_pet else None
     save_snapshot(source,work/'baseline')
     parts,texture=load_snapshot(work/'baseline')
+    if new_pet:
+        portrait.guide(parts[0], primary_face(parts[0], 0), targets, work)
     prepare_page(parts,texture,'head',[0],[(20,65,1516,1000)],5.15,work,keep_face=not new_pet)
     prepare_page(parts,texture,'body',[1,4,5],[(15,80,1000,980),(1030,80,1520,475),(1030,550,1520,980)],5.3,work)
     prepare_page(parts,texture,'extras',[2,3,6,7,8],[(20,65,500,490),(520,65,1000,490),(20,550,500,1000),(520,550,1000,1000),(1050,65,1516,1000)],4.75,work)
@@ -186,12 +267,20 @@ def prepare(source,work,new_pet=None):
 
 
 class PaintedTexture(ReferenceTexture):
-    def __init__(self,parts,source,work,keep_face=True):
+    def __init__(self,parts,source,work,keep_face=True,portrait_path=None,portrait_annotation=None):
         self.parts=parts; self.source=source; self.registration={}; self.sheets={}
         self.keep_face=keep_face
         self.sides = [base.topology(part) for part in parts]
         self.locked_face=primary_face(parts[0],0)
         self.protected_faces={(0,self.locked_face)} if keep_face else set()
+        self.portrait = None
+        if portrait_annotation is not None and portrait_path is None:
+            raise ValueError('--portrait-annotation requires --portrait.')
+        if portrait_path is not None:
+            if keep_face:
+                raise ValueError('Face is protected. Use --repaint-face to replace it explicitly.')
+            self.portrait = portrait.Portrait(parts[0], self.locked_face, work, portrait_path,
+                                              portrait_annotation, density=PIXELS_PER_MM)
         for name in ('head','body','extras'):
             reg=json.loads((work/(name+'-registration.json')).read_text(encoding='utf-8'))
             path = work / (name+'-painted.png')
@@ -252,6 +341,9 @@ class PaintedTexture(ReferenceTexture):
             return color
         total = np.zeros_like(color)
         weights = np.zeros(len(points))
+        use_portrait = self.portrait is not None and (component, face) == (0, self.locked_face)
+        if use_portrait:
+            border = np.full(len(points), np.inf)
         for a, b in base.face_edges(part.faces[face]):
             edge = tuple(sorted((a, b)))
             faces = self.sides[component][edge]
@@ -261,6 +353,8 @@ class PaintedTexture(ReferenceTexture):
             length = np.linalg.norm(q-p)
             along = np.clip((points-p) @ (q-p) / length**2, 0, 1)
             distance = np.linalg.norm(points - (p + along[:, None]*(q-p)), axis=1)
+            if use_portrait:
+                border = np.minimum(border, distance)
             active = distance < width
             if not active.any():
                 continue
@@ -280,6 +374,8 @@ class PaintedTexture(ReferenceTexture):
             weight = u*u*(3-2*u)
             total[active] += target*weight[:, None]
             weights[active] += weight
+        if use_portrait:
+            color = self.portrait.blend(points, border, color)
         active = weights > 0
         mix = np.minimum(weights[active], 1)[:, None]
         color[active] += (total[active]/weights[active, None]-color[active])*mix
@@ -290,20 +386,20 @@ class PaintedTexture(ReferenceTexture):
         if (component,face) in self.protected_faces: return self.source.face_map(component,face)
         part=self.parts[component]
         paper=np.array([part.flat[face][v] for v in part.faces[face]])
-        lo,hi=paper.min(axis=0),paper.max(axis=0); size=np.maximum(2,np.ceil((hi-lo)*10).astype(int))
+        lo,hi=paper.min(axis=0),paper.max(axis=0); size=np.maximum(2,np.ceil((hi-lo)*PIXELS_PER_MM).astype(int))
         xy=(grid(0,0,*size)+.5)/size; points=lo+xy*(hi-lo); points[:,1]=hi[1]-xy[:,1]*(hi[1]-lo[1])
         rgb=self.paper_colors(component,face,points)
         pixels = np.clip(np.rint(rgb), 0, 255).astype('uint8')
         return Image.fromarray(pixels.reshape(size[1],size[0],3)),lo,hi,paper
 
 
-def load_painted_work(work,keep_face=None):
+def load_painted_work(work,keep_face=None,portrait_path=None,portrait_annotation=None):
     if keep_face is None:
         policy=work/'painting-policy.json'
         keep_face=json.loads(policy.read_text(encoding='utf-8'))['preserve_face'] if policy.is_file() else True
         if not isinstance(keep_face,bool): raise ValueError('preserve_face must be a boolean.')
     parts,source=load_snapshot(work/'baseline')
-    return parts,PaintedTexture(parts,source,work,keep_face)
+    return parts,PaintedTexture(parts,source,work,keep_face,portrait_path,portrait_annotation)
 
 
 def edge_samples(texture, component, face, edge, offsets, count=EDGE_SAMPLES):
@@ -374,10 +470,15 @@ def check_edges(texture, output):
     return report
 
 
-def render(work,output,keep_face=None):
+def render(work,output,keep_face=None,portrait_path=None,portrait_annotation=None):
     if output.exists(): raise ValueError('Choose a new output directory.')
-    parts,texture=load_painted_work(work,keep_face)
+    parts,texture=load_painted_work(work,keep_face,portrait_path,portrait_annotation)
     output.mkdir(parents=True)
+    if texture.portrait is not None and texture.portrait.check is not None:
+        check = texture.portrait.check
+        (output/'portrait-check.json').write_text(json.dumps(check, indent=2), encoding='utf-8')
+        if check['review']:
+            print('Check the nose position against the reference before printing.')
     texture.preview(output/'cat.png')
     check_edges(texture, output)
     placements=base.packing(parts)
@@ -391,6 +492,9 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode',choices=['prepare','render'])
     parser.add_argument('--source',type=Path)
+    parser.add_argument('--annotation', type=Path, help='Prepare a portrait guide using reference eye and nose landmarks')
+    parser.add_argument('--portrait', type=Path, help='Render a separate square painted face')
+    parser.add_argument('--portrait-annotation', type=Path, help='Align painted eye positions and check the nose')
     parser.add_argument('--work',type=Path,required=True)
     parser.add_argument('--output',type=Path)
     parser.add_argument('--new-pet',action='store_true',help='Repaint identity when reusing an existing result as the shape source')
@@ -399,8 +503,11 @@ if __name__=='__main__':
     face_options.add_argument('--keep-face',action='store_true',help='Keep an already approved source face')
     args=parser.parse_args()
     if args.mode=='prepare':
-        prepare(args.source.resolve() if args.source else None,args.work.resolve(),True if args.new_pet else None)
+        if args.portrait or args.portrait_annotation:
+            parser.error('Use --portrait and --portrait-annotation with render')
+        prepare(args.source.resolve() if args.source else None,args.work.resolve(),True if args.new_pet else None,args.annotation)
     else:
+        if args.annotation: parser.error('Use --annotation with prepare')
         if not args.output: parser.error('--output is required for render')
         keep_face=False if args.repaint_face else (True if args.keep_face else None)
-        render(args.work.resolve(),args.output.resolve(),keep_face)
+        render(args.work.resolve(),args.output.resolve(),keep_face,args.portrait,args.portrait_annotation)

@@ -17,7 +17,7 @@ MANIFEST = (
     'assets/viewer.html', 'references/net-painting.md', 'references/photo-workflow.md',
     'scripts/box_cat.py', 'scripts/color_reference.py', 'scripts/painted_net.py',
     'scripts/photo_texture.py', 'scripts/reference_cat.py', 'scripts/run.py',
-    'scripts/texture_view.js',
+    'scripts/portrait.py', 'scripts/texture_view.js',
 )
 TEXT_SUFFIXES = {'.md', '.yaml', '.txt', '.json', '.obj', '.html', '.py', '.js'}
 
