@@ -129,7 +129,7 @@ def build():
     placements=base.packing(parts)
     base.export_obj(OUT/'cat.obj',parts,placements)
     base.export_mapping(OUT/'cat.json',parts,placements)
-    viewer(OUT/'cat.html',texture,ROOT/'skills/pure-python-papercraft/assets/viewer.html',OUT/'cat.obj')
+    viewer(OUT/'cat.html',texture,ROOT/'skills/slicecat/assets/viewer.html',OUT/'cat.obj')
     html=OUT/'cat.html'
     html.write_text(html.read_text(encoding='utf-8').replace('Базовая модель кота','Кот · рисунок по развёртке'),encoding='utf-8')
     base.export_pdf(OUT/'cat.pdf',parts,placements,OUT/'cat.png',texture,assembly_verified=False)

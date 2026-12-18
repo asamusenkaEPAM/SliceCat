@@ -59,7 +59,7 @@ def main():
     base.preview(OUT/'views.png',parts)
     base.export_obj(OUT/'cat.obj',parts,placements)
     base.export_mapping(OUT/'cat.json',parts,placements)
-    source = ROOT/'skills/pure-python-papercraft/assets/viewer.html'
+    source = ROOT/'skills/slicecat/assets/viewer.html'
     html = re.sub(r'const obj = .*?;\r?\n',lambda _: 'const obj = '+json.dumps((OUT/'cat.obj').read_text())+';\n',source.read_text(encoding='utf-8'),count=1)
     html = html.replace('Базовая модель кота','Белый кот · мягкая форма')
     (OUT/'cat.html').write_text(html,encoding='utf-8')

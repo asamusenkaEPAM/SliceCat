@@ -154,7 +154,7 @@ def main():
     base.export_mapping(args.output/"cat.json",parts,placements)
     base.export_pdf(args.output/"cat.pdf",parts,placements,args.output/"cat.png",texture,assembly_verified=False)
     base.export_pdf(args.output/"cat_base.pdf",parts,placements,args.output/"cat.png",assembly_verified=False)
-    viewer(args.output/"cat.html",texture,ROOT/"skills/pure-python-papercraft/assets/viewer.html",
+    viewer(args.output/"cat.html",texture,ROOT/"skills/slicecat/assets/viewer.html",
            args.output/"cat.obj")
 
 

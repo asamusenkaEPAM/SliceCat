@@ -7,9 +7,9 @@
 ## Использование
 
 Основная переносимая версия находится в
-[`skills/pure-python-papercraft/`](skills/pure-python-papercraft/SKILL.md).
+[`skills/slicecat/`](skills/slicecat/SKILL.md).
 Установите эту папку как локальный скилл в своей среде Codex, вызовите
-`$pure-python-papercraft` и приложите фото кота. Повторять инструкции о форме,
+`$slicecat` и приложите фото кота. Повторять инструкции о форме,
 способе рисования и проработке боков не требуется.
 
 Нужны Python 3.10+, зависимости из собственного `requirements.txt` скилла
@@ -29,19 +29,25 @@
 python scripts/package_skill.py
 ```
 
-Передавайте `output/pure-python-papercraft-net-painting.zip`. Он содержит
+Передавайте `output/SliceCat.skill`. Это ZIP-архив с расширением `.skill`; он содержит
 только папку скилла с инструкциями, скриптами и шаблоном. Репозиторий, история
 чата, тестовые фотографии и промежуточные результаты получателю не нужны.
 Получателю нужны собственная среда Codex и перечисленные выше возможности.
+Если среда не импортирует `.skill`, откройте его как ZIP и установите папку
+`slicecat` в каталог локальных скиллов. В списке он называется **SliceCat**.
+
+После каждой итерации разработки пересобирайте тот же `output/SliceCat.skill`.
+Команда `python scripts/package_skill.py --check` проверяет, что архив точно
+соответствует текущим исходникам. Правило пересборки закреплено в `AGENTS.md`.
 
 ## Разработка
 
-Канонический код скилла расположен в `skills/pure-python-papercraft/scripts/`.
+Канонический код скилла расположен в `skills/slicecat/scripts/`.
 Верхнеуровневые `scripts/` содержат обёртки, упаковщик и экспериментальные
 генераторы. Их локальные исходники и результаты не входят в переносимый архив.
 
 ```sh
-python -m pip install -r skills/pure-python-papercraft/requirements.txt
+python -m pip install -r skills/slicecat/requirements.txt
 python -m unittest discover -s tests -v
 ```
 

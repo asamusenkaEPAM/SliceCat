@@ -10,7 +10,7 @@ import numpy as np
 from shapely import contains_xy, union_all
 from shapely.geometry import Polygon
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "skills/pure-python-papercraft/scripts"
+SCRIPTS = Path(__file__).resolve().parents[1] / "skills/slicecat/scripts"
 sys.path.insert(0, str(SCRIPTS))
 import reference_cat
 

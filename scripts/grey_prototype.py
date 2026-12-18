@@ -14,7 +14,7 @@ from scipy.spatial import ConvexHull
 
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "skills/pure-python-papercraft/scripts"))
+sys.path.insert(0, str(ROOT / "skills/slicecat/scripts"))
 import reference_cat as base
 from color_reference import ReferenceTexture, viewer
 from photo_texture import barycentric, grid, image_samples
@@ -285,7 +285,7 @@ def main():
     base.export_mapping(args.output/"cat.json", parts, placements)
     # Use the same new face geometry when building the interactive viewer.
     view_texture = SimpleNamespace(parts=parts, face_map=texture.face_map)
-    viewer(args.output/"cat.html", view_texture, ROOT/"skills/pure-python-papercraft/assets/viewer.html",
+    viewer(args.output/"cat.html", view_texture, ROOT/"skills/slicecat/assets/viewer.html",
            args.output/"cat.obj")
     html_path = args.output/"cat.html"
     html = html_path.read_text(encoding="utf-8")

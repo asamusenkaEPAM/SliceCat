@@ -97,7 +97,7 @@ def build():
     texture.preview(OUT/'views.png')
     placements=base.packing(parts)
     base.export_obj(OUT/'cat.obj',parts,placements); base.export_mapping(OUT/'cat.json',parts,placements)
-    viewer(OUT/'cat.html',texture,ROOT/'skills/pure-python-papercraft/assets/viewer.html',OUT/'cat.obj')
+    viewer(OUT/'cat.html',texture,ROOT/'skills/slicecat/assets/viewer.html',OUT/'cat.obj')
     p=OUT/'cat.html'; p.write_text(p.read_text(encoding='utf-8').replace('Базовая модель кота','Кот · анатомия в текстуре'),encoding='utf-8')
     (OUT/'protected-faces.json').write_text(json.dumps(sorted(texture.protected_faces)),encoding='utf-8')
 

@@ -141,7 +141,7 @@ def build(atlas):
     texture.preview(OUT/'views.png')
     placements = base.packing(parts)
     base.export_obj(OUT/'cat.obj',parts,placements)
-    viewer(OUT/'cat.html',texture,ROOT/'skills/pure-python-papercraft/assets/viewer.html',OUT/'cat.obj')
+    viewer(OUT/'cat.html',texture,ROOT/'skills/slicecat/assets/viewer.html',OUT/'cat.obj')
     html = OUT/'cat.html'
     html.write_text(html.read_text(encoding='utf-8').replace('Базовая модель кота','Текстура по развёртке · проба'),encoding='utf-8')
 

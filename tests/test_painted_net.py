@@ -10,7 +10,7 @@ import unittest
 import numpy as np
 from PIL import Image
 
-RUNTIME=Path(__file__).resolve().parents[1]/'skills/pure-python-papercraft'
+RUNTIME=Path(__file__).resolve().parents[1]/'skills/slicecat'
 sys.path.insert(0,str(RUNTIME/'scripts'))
 import reference_cat as base
 from color_reference import viewer

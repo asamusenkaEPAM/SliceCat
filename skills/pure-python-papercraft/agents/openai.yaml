@@ -1,4 +1,0 @@
-interface:
-  display_name: "Бумажный кот по фото"
-  short_description: "Фото кота в развёртку A4 и вращаемую 3D-модель"
-  default_prompt: "Используй $pure-python-papercraft и сделай бумажного кота по приложенной фотографии."
