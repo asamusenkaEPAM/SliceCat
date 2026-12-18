@@ -6,6 +6,9 @@
 
 ## Использование
 
+Скачайте готовый [SliceCat.skill](https://github.com/asamusenkaEPAM/SliceCat/raw/refs/heads/main/output/SliceCat.skill).
+Актуальная сборка поставляется вместе с исходниками; собирать её самостоятельно не нужно.
+
 Основная переносимая версия находится в
 [`skills/slicecat/`](skills/slicecat/SKILL.md).
 Установите эту папку как локальный скилл в своей среде Codex, вызовите
@@ -23,7 +26,8 @@
 
 ## Передача скилла
 
-Соберите архив:
+Готовый архив находится в [`output/SliceCat.skill`](output/SliceCat.skill).
+Для обновления сборки после изменения исходников выполните:
 
 ```sh
 python scripts/package_skill.py
@@ -37,6 +41,7 @@ python scripts/package_skill.py
 `slicecat` в каталог локальных скиллов. В списке он называется **SliceCat**.
 
 После каждой итерации разработки пересобирайте тот же `output/SliceCat.skill`.
+Включайте обновлённый архив в тот же коммит, что и изменения скилла.
 Команда `python scripts/package_skill.py --check` проверяет, что архив точно
 соответствует текущим исходникам. Правило пересборки закреплено в `AGENTS.md`.
 

@@ -10,7 +10,8 @@ Thumbs.db
 # Local artwork, photos, experiments and generated deliverables.
 /assets/
 /examples/
-/output/
+/output/*
+!/output/SliceCat.skill
 
 # Local configuration and credentials.
 .env

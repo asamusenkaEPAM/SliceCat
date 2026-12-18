@@ -7,7 +7,7 @@ This Python project generates printable cat papercraft locally. The reference mo
 - `scripts/reference_cat.py` builds the nine-component base model and exports PDF, PNG, OBJ with UV coordinates, and JSON face mappings.
 - `scripts/2_unfold_to_pdf.py` unfolds closed triangular meshes, adds glue tabs, and packs A4 pages.
 - `scripts/cat_template.py` and `scripts/photo_texture.py` provide geometry and photo registration. `box_cat.py` and `kitten.py` generate alternative designs.
-- Top-level `assets/`, `examples/` and `output/` hold local experiment inputs and results and are ignored by Git. Portable template assets live inside the skill.
+- Top-level `assets/`, `examples/` and `output/` hold local experiment inputs and results and are ignored by Git, except the tracked delivery `output/SliceCat.skill`. Portable template assets live inside the skill.
 - `SKILL.md` routes to the portable workflow. `tests/` contains unittest checks for atlas registration, geometry, face protection and the viewer rasterizer.
 - `skills/slicecat/` is the distributable skill, including its runtime scripts, template assets, and photo annotation instructions.
 
@@ -33,7 +33,9 @@ The skill name is `slicecat`, displayed as **SliceCat**. Keep source in `skills/
 After every implementation iteration, run the relevant checks, then run
 `python scripts/package_skill.py` and `python scripts/package_skill.py --check`
 before reporting completion. The single current delivery is `output/SliceCat.skill`;
-overwrite it instead of creating dated or numbered alternatives. Link this file
+overwrite it instead of creating dated or numbered alternatives. Include the
+rebuilt archive in the same commit as skill changes. The archive is tracked in
+Git and must ship with the repository. Link it
 in the final response when the iteration changes the skill. Do not declare a
 delivery current if verification fails. Packaging preserves the previous archive
 until the replacement passes integrity and source-content checks.
@@ -50,4 +52,4 @@ For in-app browser checks, serve HTML through a temporary HTTP server bound to `
 
 ## Commit & Pull Request Guidelines
 
-Use concise imperative commit messages such as `Add planar ear geometry`. Keep changes focused. PRs should describe the requested outcome, affected generators, verification commands, and remaining limitations. Include updated previews for geometry changes and link an issue when applicable. Keep temporary checks under ignored `tmp/`; generated deliveries and raw photos are local. Include only the reusable assets inside the portable skill in its archive.
+Use concise imperative commit messages such as `Add planar ear geometry`. Keep changes focused. PRs should describe the requested outcome, affected generators, verification commands, and remaining limitations. Include updated previews for geometry changes and link an issue when applicable. Keep temporary checks under ignored `tmp/`; raw photos and generated cat outputs are local. Commit the golden `output/SliceCat.skill` delivery. Include only reusable skill assets in its archive.
