@@ -35,4 +35,13 @@ jobs:
           for ext in pdf png html obj json; do test -s "result/cat.$ext"; done
           test -s result/cat_base.pdf
           test -s result/texture-check.png
+          test -s result/joint-check.png
           python -c "import json; data=json.load(open('result/texture-check.json', encoding='utf-8')); assert len(data['edges']) == 119 and data['warnings'] == 0"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          joints = json.loads(Path('result/joint-check.json').read_text(encoding='utf-8'))['joints']
+          assert len(joints) == 8
+          assert all(joint['status'] == 'checked' for joint in joints)
+          assert sum(len(joint['segments']) for joint in joints) == 37
+          PY

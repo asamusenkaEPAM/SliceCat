@@ -376,12 +376,12 @@ def draw_net(pdf,part,part_id,convert,texture=None):
         pdf.restoreState()
 
 
-def joint_diagram(parts, parent, children, right, up):
-    """Project the actual coplanar contact areas onto a named view of a panel."""
+def joint_geometry(parts, parent, children, right, up):
+    """Return the support panel and the overlap polygon and face IDs for each joint."""
     axes = np.array([right, up], dtype=float)
     camera = np.cross(*axes)
     support = parts[parent-1]
-    for ids in support.faces:
+    for support_face, ids in enumerate(support.faces):
         panel = support.vertices[ids]
         normal = np.cross(panel[1]-panel[0], panel[2]-panel[0])
         normal /= np.linalg.norm(normal)
@@ -391,23 +391,32 @@ def joint_diagram(parts, parent, children, right, up):
         contacts = {}
         for number in children:
             child = parts[number-1]
-            for face in child.faces:
+            for child_face, face in enumerate(child.faces):
                 points = child.vertices[face]
                 if np.max(abs((points-panel[0]) @ normal)) > 1e-6:
                     continue
                 patch = outline.intersection(Polygon(points @ axes.T))
                 if patch.geom_type == 'Polygon' and patch.area > 1:
-                    contacts[number] = patch
+                    contacts[number] = (patch, child_face)
                     break
         if len(contacts) == len(children):
-            return outline, contacts
+            return outline, support_face, contacts
     return None
 
 
-def assembly_views(parts):
+def joint_diagram(parts, parent, children, right, up):
+    """Project the actual coplanar contact areas onto a named view of a panel."""
+    geometry = joint_geometry(parts, parent, children, right, up)
+    if geometry is None:
+        return None
+    outline, _, contacts = geometry
+    return outline, {number: patch for number, (patch, _) in contacts.items()}
+
+
+def assembly_specs():
     x, y, z = np.eye(3)
     # Each pair of axes gives screen right and up for the named view.
-    specs = [
+    return [
         ("Лапы · спереди", "Подошвы на одном уровне", 2, [5, 6], x, z),
         ("Левое бедро", "Мордочка справа", 2, [7], -y, z),
         ("Правое бедро", "Мордочка слева", 2, [8], y, z),
@@ -415,8 +424,11 @@ def assembly_views(parts):
         ("Уши · сверху", "Мордочка внизу", 1, [3, 4], x, y),
         ("Хвост · сзади", "Скошенный торец к спине", 2, [9], -x, z),
     ]
+
+
+def assembly_views(parts):
     views = []
-    for title, hint, parent, children, right, up in specs:
+    for title, hint, parent, children, right, up in assembly_specs():
         diagram = joint_diagram(parts, parent, children, right, up)
         if diagram is None:
             return []  # Older snapshots may lack flush joints.

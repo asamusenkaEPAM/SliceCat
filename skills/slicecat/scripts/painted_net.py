@@ -18,6 +18,7 @@ from shapely.geometry import Polygon, box
 from shapely.ops import polylabel
 
 import reference_cat as base
+from joint_check import check_joints
 import portrait
 from color_reference import ReferenceTexture,viewer
 from photo_texture import grid,image_samples,barycentric
@@ -481,6 +482,7 @@ def render(work,output,keep_face=None,portrait_path=None,portrait_annotation=Non
             print('Check the nose position against the reference before printing.')
     texture.preview(output/'cat.png')
     check_edges(texture, output)
+    check_joints(texture, output, LABELS)
     placements=base.packing(parts)
     base.export_obj(output/'cat.obj',parts,placements); base.export_mapping(output/'cat.json',parts,placements)
     viewer(output/'cat.html',texture,Path(__file__).resolve().parents[1]/'assets/viewer.html',output/'cat.obj')
