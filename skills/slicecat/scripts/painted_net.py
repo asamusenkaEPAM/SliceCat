@@ -18,7 +18,8 @@ from shapely.geometry import Polygon, box
 from shapely.ops import polylabel
 
 import reference_cat as base
-from joint_check import check_joints
+from joint_check import check_joints, measure_joints
+from joint_blend import match_joints
 import portrait
 from color_reference import ReferenceTexture,viewer
 from photo_texture import grid,image_samples,barycentric
@@ -420,7 +421,7 @@ def edge_samples(texture, component, face, edge, offsets, count=EDGE_SAMPLES):
     return rgb.reshape(len(offsets), count, 3), valid
 
 
-def check_edges(texture, output):
+def measure_edges(texture):
     """Measure baked edge colours and show the most contrasting nearby markings."""
     rows = []
     for c, part in enumerate(texture.parts):
@@ -437,8 +438,13 @@ def check_edges(texture, output):
                              nearby_p95=round(float(np.percentile(nearby, 95)), 3) if nearby.size else None))
     rows.sort(key=lambda r: (r['p95_rgb'] > EDGE_WARNING, r['nearby_p95'] or 0), reverse=True)
     warnings = sum(r['p95_rgb'] > EDGE_WARNING for r in rows)
-    report = dict(samples_per_edge=EDGE_SAMPLES, warning_above_p95=EDGE_WARNING,
-                  warnings=warnings, edges=rows)
+    return dict(samples_per_edge=EDGE_SAMPLES, warning_above_p95=EDGE_WARNING,
+                warnings=warnings, edges=rows)
+
+
+def check_edges(texture, output):
+    report = measure_edges(texture)
+    rows, warnings = report['edges'], report['warnings']
     (output/'texture-check.json').write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
     if warnings:
         print(f'Inspect {warnings} joins in texture-check.json and texture-check.png')
@@ -471,7 +477,37 @@ def check_edges(texture, output):
     return report
 
 
-def render(work,output,keep_face=None,portrait_path=None,portrait_annotation=None):
+def align_joints(texture):
+    inner = {c: primary_face(texture.parts[c], c) for c in (2, 3)}
+    matched, before = match_joints(texture, inner)
+    if not matched.replacements:
+        return matched, before
+
+    # Reject regressions on a part's own cut/fold edges or its other contacts.
+    limits = {(r['part'], tuple(r['vertices'])): max(EDGE_WARNING, r['p95_rgb'])
+              for r in measure_edges(texture)['edges']}
+    rejected = {r['part'] for r in measure_edges(matched)['edges']
+                if r['p95_rgb'] > limits[r['part'], tuple(r['vertices'])]}
+    after, _, _ = measure_joints(matched)
+    for original, candidate in zip(before, after, strict=True):
+        for old, new in zip(original['segments'], candidate['segments'], strict=True):
+            if old['blend'] == 'applied':
+                if new['p95_rgb'] >= old['p95_rgb']:
+                    rejected.add(original['parts'][1])
+            elif new['review'] and new['p95_rgb'] is not None and new['p95_rgb'] > old['p95_rgb']:
+                rejected.update(original['parts'])
+    for key in list(matched.replacements):
+        if key[0]+1 in rejected:
+            del matched.replacements[key]
+    for row in before:
+        if row['parts'][1] in rejected:
+            for segment in row['segments']:
+                if segment['blend'] == 'applied':
+                    segment['blend'] = 'reverted'
+    return matched, before
+
+
+def render(work,output,keep_face=None,portrait_path=None,portrait_annotation=None,*,auto_blend=True):
     if output.exists(): raise ValueError('Choose a new output directory.')
     parts,texture=load_painted_work(work,keep_face,portrait_path,portrait_annotation)
     output.mkdir(parents=True)
@@ -480,9 +516,12 @@ def render(work,output,keep_face=None,portrait_path=None,portrait_annotation=Non
         (output/'portrait-check.json').write_text(json.dumps(check, indent=2), encoding='utf-8')
         if check['review']:
             print('Check the nose position against the reference before printing.')
+    before = None
+    if auto_blend:
+        texture, before = align_joints(texture)
     texture.preview(output/'cat.png')
     check_edges(texture, output)
-    check_joints(texture, output, LABELS)
+    check_joints(texture, output, LABELS, before=before)
     placements=base.packing(parts)
     base.export_obj(output/'cat.obj',parts,placements); base.export_mapping(output/'cat.json',parts,placements)
     viewer(output/'cat.html',texture,Path(__file__).resolve().parents[1]/'assets/viewer.html',output/'cat.obj')
@@ -500,11 +539,13 @@ if __name__=='__main__':
     parser.add_argument('--work',type=Path,required=True)
     parser.add_argument('--output',type=Path)
     parser.add_argument('--new-pet',action='store_true',help='Repaint identity when reusing an existing result as the shape source')
+    parser.add_argument('--no-joint-blend', action='store_true', help='Report assembly joints without adjusting colours')
     face_options=parser.add_mutually_exclusive_group()
     face_options.add_argument('--repaint-face',action='store_true',help='Use the painted front face instead of preserving the source face')
     face_options.add_argument('--keep-face',action='store_true',help='Keep an already approved source face')
     args=parser.parse_args()
     if args.mode=='prepare':
+        if args.no_joint_blend: parser.error('Use --no-joint-blend with render')
         if args.portrait or args.portrait_annotation:
             parser.error('Use --portrait and --portrait-annotation with render')
         prepare(args.source.resolve() if args.source else None,args.work.resolve(),True if args.new_pet else None,args.annotation)
@@ -512,4 +553,5 @@ if __name__=='__main__':
         if args.annotation: parser.error('Use --annotation with prepare')
         if not args.output: parser.error('--output is required for render')
         keep_face=False if args.repaint_face else (True if args.keep_face else None)
-        render(args.work.resolve(),args.output.resolve(),keep_face,args.portrait,args.portrait_annotation)
+        render(args.work.resolve(),args.output.resolve(),keep_face,args.portrait,args.portrait_annotation,
+               auto_blend=not args.no_joint_blend)

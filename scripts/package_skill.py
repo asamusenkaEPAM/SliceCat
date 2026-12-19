@@ -15,7 +15,8 @@ MANIFEST = (
     'assets/painted-template/cat.html', 'assets/painted-template/cat.json',
     'assets/painted-template/cat.obj', 'assets/painted-template/metadata.json',
     'assets/viewer.html', 'references/net-painting.md', 'references/photo-workflow.md',
-    'scripts/box_cat.py', 'scripts/color_reference.py', 'scripts/joint_check.py', 'scripts/painted_net.py',
+    'scripts/box_cat.py', 'scripts/color_reference.py', 'scripts/joint_blend.py',
+    'scripts/joint_check.py', 'scripts/painted_net.py',
     'scripts/photo_texture.py', 'scripts/reference_cat.py', 'scripts/run.py',
     'scripts/portrait.py', 'scripts/texture_view.js',
 )

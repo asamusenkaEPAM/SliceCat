@@ -73,24 +73,27 @@ def compare_segment(texture, components, contacts, a, b, centre):
     paired = mask_top & mask_bottom & (OFFSETS[:, None] < BAND_MM)
     counts = paired.sum(axis=0)
     valid = counts > 0
-    delta = np.abs(top.astype(float) - bottom).mean(axis=2)
-    contrast = (delta * paired).sum(axis=0)[valid] / counts[valid]
+    delta = (top.astype(float) - bottom) * paired[..., None]
+    contrast = np.abs(delta).mean(axis=2).sum(axis=0)[valid] / counts[valid]
+    profile = delta.sum(axis=0) / counts.clip(1)[:, None]
     score = round(float(np.percentile(contrast, 95)), 2) if valid.any() else None
     row = dict(faces=[first, second], endpoints_mm=np.round([a, b], 6).tolist(),
                samples=int(valid.sum()), p95_rgb=score, review=score is None or score > REVIEW_P95)
-    return row, Image.fromarray(np.vstack((top[::-1], bottom)))
+    return row, Image.fromarray(np.vstack((top[::-1], bottom))), profile
 
 
-def check_joints(texture, output, labels):
+def measure_joints(texture):
     """Audit the eight intended joints independently, including partial overlaps."""
     parts = texture.parts
     rows = []
     strips = []
+    profiles = []
     for _, _, parent, children, right, up in base.assembly_specs():
         for child in children:
             row = dict(parts=[parent, child], segments=[], review=True)
             rows.append(row)
             strips.append([])
+            profiles.append([])
             geometry = base.joint_geometry(parts, parent, [child], right, up)
             if geometry is None:
                 row['status'] = 'no_contact'
@@ -103,16 +106,27 @@ def check_joints(texture, output, labels):
             for a, b in zip(loop, loop[1:]):
                 if np.linalg.norm(a-b) < 1e-6:
                     continue
-                segment, strip = compare_segment(texture, components, (support_face, child_face),
-                                                 a, b, centre)
+                segment, strip, profile = compare_segment(texture, components, (support_face, child_face),
+                                                          a, b, centre)
                 row['segments'].append(segment)
                 strips[-1].append(strip)
+                profiles[-1].append(profile)
             segments = row['segments']
             complete = bool(segments) and all(s['samples'] for s in segments)
             row['status'] = 'checked' if complete else 'incomplete'
             row['review'] = not complete or any(s['review'] for s in segments)
+    return rows, strips, profiles
+
+
+def check_joints(texture, output, labels, *, before=None):
+    rows, strips, _ = measure_joints(texture)
+    if before is not None:
+        for original, row in zip(before, rows, strict=True):
+            for old, new in zip(original['segments'], row['segments'], strict=True):
+                new['before_p95_rgb'] = old['p95_rgb']
+                new['blend'] = old['blend']
     report = dict(review_above_p95=REVIEW_P95, samples_per_segment=SAMPLES, band_mm=BAND_MM,
-                  review_count=sum(row['review'] for row in rows), joints=rows)
+                  auto_blend=before is not None, review_count=sum(row['review'] for row in rows), joints=rows)
     (output/'joint-check.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
     draw_report(output/'joint-check.png', rows, strips, labels)
     if report['review_count']:
@@ -144,5 +158,7 @@ def draw_report(path, rows, strips, labels):
             f, g = segment['faces']
             score = segment['p95_rgb']
             value = 'N/A' if score is None else f'{score:.1f}'
-            pen.text((x, y+72), f'{f} / {g}     P95 {value}', fill=color, font_size=14)
+            if segment.get('blend') == 'applied':
+                value = f"{segment['before_p95_rgb']:.1f} > {value}"
+            pen.text((x, y+72), f'{f} / {g}    P95 {value}', fill=color, font_size=14)
     sheet.save(path)

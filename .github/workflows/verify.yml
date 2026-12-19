@@ -40,8 +40,12 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
-          joints = json.loads(Path('result/joint-check.json').read_text(encoding='utf-8'))['joints']
+          report = json.loads(Path('result/joint-check.json').read_text(encoding='utf-8'))
+          assert report['auto_blend']
+          joints = report['joints']
           assert len(joints) == 8
           assert all(joint['status'] == 'checked' for joint in joints)
           assert sum(len(joint['segments']) for joint in joints) == 37
+          changes = [s for j in joints for s in j['segments'] if s['blend'] == 'applied']
+          assert changes and all(s['p95_rgb'] < s['before_p95_rgb'] for s in changes)
           PY
