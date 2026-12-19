@@ -305,26 +305,6 @@ def main():
     view_texture = SimpleNamespace(parts=parts, face_map=texture.face_map)
     viewer(args.output/"cat.html", view_texture, ROOT/"skills/slicecat/assets/viewer.html",
            args.output/"cat.obj")
-    html_path = args.output/"cat.html"
-    html = html_path.read_text(encoding="utf-8")
-    html = html.replace(
-        "        for (let i=1;i+1<face.ids.length;i++) {",
-        """        const world = face.ids.slice(0,3).map(i => vertices[i]);
-        const normal = cross(subtract(world[1],world[0]), subtract(world[2],world[0]));
-        const length = Math.hypot(...normal);
-        const lighting = .70+.30*Math.max(0,dot(normal.map(x=>x/length),[-.333,-.444,.833]))
-            +.08*Math.max(0,normal[2]/length);
-        for (let i=1;i+1<face.ids.length;i++) {""")
-    html = html.replace(
-        "pixels[j]=entry.pixels[ty*image.width+tx];",
-        """const color=entry.pixels[ty*image.width+tx];
-                const red=Math.min(255,Math.round((color&255)*lighting));
-                const green=Math.min(255,Math.round(((color>>>8)&255)*lighting));
-                const blue=Math.min(255,Math.round(((color>>>16)&255)*lighting));
-                pixels[j]=(255<<24)|(blue<<16)|(green<<8)|red;""")
-    html = html.replace("Ваш кот", "Серый кот · прототип")
-    html = html.replace("Базовая модель кота", "Серый кот · прототип")
-    html_path.write_text(html, encoding="utf-8")
 
 
 if __name__ == "__main__":

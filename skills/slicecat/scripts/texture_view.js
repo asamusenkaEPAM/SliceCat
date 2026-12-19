@@ -1,15 +1,23 @@
 // Rasterize at device resolution. A shared pixel-centre convention and depth
 // buffer handle both coplanar fan diagonals and partially occluded components.
-function drawTexture(projected) {
+function drawTexture(projected, scene = {}) {
     const w = canvas.width, h = canvas.height;
-    const frame = ctx.createImageData(w,h);
-    const pixels = new Uint32Array(frame.data.buffer);
-    const depth = new Float32Array(w*h).fill(-Infinity);
+    const cache = scene.buffers || {};
+    if (cache.frame?.width !== w || cache.frame?.height !== h) {
+        cache.frame = ctx.createImageData(w,h);
+        cache.pixels = new Uint32Array(cache.frame.data.buffer);
+        cache.depth = new Float32Array(w*h);
+        cache.groups = new Uint8Array(w*h);
+    }
+    const {frame,pixels,depth,groups} = cache;
+    pixels.fill(0);
+    depth.fill(-Infinity);
+    groups.fill(0);
     const points = projected.map(([x,y,z])=>[x*w/width,y*h/height,z]);
-    for (const face of faces) {
+    for (const face of scene.faces || faces) {
         const entry = textureData[face.texture], image = textureImages[face.texture];
-        if (!image.complete || !image.naturalWidth) continue;
-        if (!entry.pixels) {
+        const solid = face.color ?? (image?.naturalWidth && image.complete ? null : 0xffe5eeef);
+        if (solid === null && !entry.pixels) {
             const surface = document.createElement('canvas');
             surface.width=image.width; surface.height=image.height;
             const paint = surface.getContext('2d');
@@ -21,7 +29,8 @@ function drawTexture(projected) {
         for (let i=1;i+1<face.ids.length;i++) {
             const indices = [0,i,i+1];
             const [a,b,c] = indices.map(j=>points[face.ids[j]]);
-            const [s,t,u] = indices.map(j=>entry.uv[j]);
+            const [s,t,u] = solid === null ? indices.map(j=>entry.uv[j]) : [];
+            const shade = face.shade ?? 1;
             const dx=b[0]-a[0], dy=b[1]-a[1], ex=c[0]-a[0], ey=c[1]-a[1];
             const det=dx*ey-dy*ex;
             if (Math.abs(det)<1e-8) continue;
@@ -35,12 +44,30 @@ function drawTexture(projected) {
                 if(Math.min(r,v,q)<-1e-9) continue;
                 const j=y*w+x, z=r*a[2]+v*b[2]+q*c[2];
                 if(z<depth[j]) continue;
-                const tx=Math.max(0,Math.min(image.width-1,Math.floor(r*s[0]+v*t[0]+q*u[0])));
-                const ty=Math.max(0,Math.min(image.height-1,Math.floor(r*s[1]+v*t[1]+q*u[1])));
-                pixels[j]=entry.pixels[ty*image.width+tx];
+                let color = solid;
+                if (solid === null) {
+                    const tx=Math.max(0,Math.min(image.width-1,Math.floor(r*s[0]+v*t[0]+q*u[0])));
+                    const ty=Math.max(0,Math.min(image.height-1,Math.floor(r*s[1]+v*t[1]+q*u[1])));
+                    color=entry.pixels[ty*image.width+tx];
+                }
+                const red=Math.min(255,Math.round((color&255)*shade));
+                const green=Math.min(255,Math.round(((color>>>8)&255)*shade));
+                const blue=Math.min(255,Math.round(((color>>>16)&255)*shade));
+                pixels[j]=0xff000000|(blue<<16)|(green<<8)|red;
+                groups[j]=face.group+1;
                 depth[j]=z;
             }
         }
     }
+    // Outline the visible silhouette only, including partial occlusion.
+    if (scene.selected >= 0) {
+        const id = scene.selected+1, radius = Math.max(1,Math.round(2*w/width));
+        for (let y=radius;y<h-radius;y++) for (let x=radius;x<w-radius;x++) {
+            const i=y*w+x;
+            if (groups[i] === id && (groups[i-radius] !== id || groups[i+radius] !== id ||
+                groups[i-radius*w] !== id || groups[i+radius*w] !== id)) pixels[i]=0xff3080fa;
+        }
+    }
     ctx.putImageData(frame,0,0);
+    return groups;
 }

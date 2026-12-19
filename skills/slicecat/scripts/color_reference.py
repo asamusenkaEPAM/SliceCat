@@ -238,7 +238,26 @@ class ReferenceTexture:
         result.save(path)
 
 
-def viewer(path, texture, source_html, model_obj=Path("output/cat_base.obj")):
+def viewer_assembly(parts, placements):
+    """Use the print layout and the same physical contact polygons as the PDF."""
+    pages = {i: page+1 for page, _, _, i, _ in placements}
+    records = [dict(name=part.name, page=pages[i]) for i, part in enumerate(parts)]
+    for _, _, parent, children, right, up in base.assembly_specs():
+        for child in children:
+            # The body stays at the origin while the head moves down onto it.
+            moving, fixed = (1, 2) if child == 2 else (child, parent)
+            record = records[moving-1]
+            record['support'] = fixed
+            geometry = base.joint_geometry(parts, parent, [child], right, up)
+            if geometry is None:
+                continue  # Some older designs have no flush glue surface.
+            _, face, patches = geometry
+            loop = base.contact_loop(parts[parent-1], face, patches[child][0], right, up)
+            record['contact'] = np.round(loop[:-1], 7).tolist()
+    return records
+
+
+def viewer(path, texture, source_html, model_obj=Path("output/cat_base.obj"), *, placements=None):
     """Replace flat fills with locally embedded affine textures on each polygon."""
     data = []
     for component, part in enumerate(texture.parts):
@@ -249,10 +268,30 @@ def viewer(path, texture, source_html, model_obj=Path("output/cat_base.obj")):
             image.save(buffer, format="PNG")
             data.append({"xy": coords.tolist(), "lo": lo.tolist(), "hi": hi.tolist(),
                          "src": "data:image/png;base64,"+base64.b64encode(buffer.getvalue()).decode()})
+    if placements is None:
+        placements = base.packing(texture.parts)
+    write_viewer(path, source_html, model_obj, texture.parts, placements, data)
+
+
+def write_viewer(path, source_html, model_obj, parts, placements, data):
+    """Package the model, optional painted faces and viewer scripts in one file."""
     html = source_html.read_text(encoding="utf-8")
-    current_obj = model_obj.read_text(encoding="utf-8")
+    current_obj = json.dumps(model_obj.read_text(encoding="utf-8")).replace('<', r'\u003c')
     html = re.sub(r"const obj = .*?;\r?\n",
-                  lambda _: "const obj = "+json.dumps(current_obj)+";\n", html, count=1)
+                  lambda _: "const obj = "+current_obj+";\n", html, count=1)
+    if 'const assemblyData = ' in html:
+        assembly = json.dumps(viewer_assembly(parts, placements), ensure_ascii=False)
+        # Snapshots may contain custom names. Keep all metadata inside its script.
+        assembly = assembly.replace('<', r'\u003c')
+        html = re.sub(r'const assemblyData = .*?;\r?\n',
+                      lambda _: 'const assemblyData = '+assembly+';\n', html, count=1)
+        html = html.replace('const textureData = [];', 'const textureData = '+json.dumps(data)+';')
+        for name in ('texture_view.js', 'viewer.js'):
+            code = Path(__file__).with_name(name).read_text(encoding='utf-8')
+            html = html.replace(f'<script src="../scripts/{name}"></script>', f'<script>\n{code}\n</script>')
+        path.write_text(html, encoding='utf-8')
+        return
+    # Custom viewer templates from previous versions still use these insertion points.
     insertion = """
 const textureData = __DATA__;
 let redrawPending = false;
@@ -315,7 +354,8 @@ def generate(photo, registration, output, base_prefix, viewer_template):
                 raise ValueError(f"Baked texture differs on edge {component}:{a}-{b}")
     texture.preview(output.with_suffix(".png"))
     base.export_pdf(output.with_suffix(".pdf"), parts, placements, output.with_suffix(".png"), texture)
-    viewer(output.with_suffix(".html"), texture, viewer_template, base_prefix.with_suffix(".obj"))
+    viewer(output.with_suffix(".html"), texture, viewer_template, base_prefix.with_suffix(".obj"),
+           placements=placements)
 
 
 def main():

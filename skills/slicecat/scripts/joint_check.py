@@ -8,6 +8,7 @@ from shapely import contains_xy
 from shapely.geometry import Polygon
 
 import reference_cat as base
+from reference_cat import contact_loop
 from photo_texture import image_samples
 
 
@@ -15,17 +16,6 @@ SAMPLES = 101
 OFFSETS = np.r_[.01, np.arange(.05, 2, .1)]  # Include the narrow slivers beside the paws.
 BAND_MM = .6
 REVIEW_P95 = 50
-
-
-def contact_loop(part, face, patch, right, up):
-    """Lift the PDF diagram back onto the support plane, including its slope."""
-    axes = np.array([right, up])
-    camera = np.cross(right, up)
-    a, b, c = part.vertices[part.faces[face][:3]]
-    normal = np.cross(b-a, c-a)
-    projected = np.asarray(patch.exterior.coords) @ axes
-    heights = (a-projected) @ normal / (camera @ normal)
-    return projected + heights[:, None]*camera
 
 
 def exposed_face(part, contact, a, b):

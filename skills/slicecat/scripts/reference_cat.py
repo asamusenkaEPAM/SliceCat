@@ -404,6 +404,17 @@ def joint_geometry(parts, parent, children, right, up):
     return None
 
 
+def contact_loop(part, face, patch, right, up):
+    """Lift the PDF diagram back onto the support plane, including its slope."""
+    axes = np.array([right, up])
+    camera = np.cross(right, up)
+    a, b, c = part.vertices[part.faces[face][:3]]
+    normal = np.cross(b-a, c-a)
+    projected = np.asarray(patch.exterior.coords) @ axes
+    heights = (a-projected) @ normal / (camera @ normal)
+    return projected + heights[:, None]*camera
+
+
 def joint_diagram(parts, parent, children, right, up):
     """Project the actual coplanar contact areas onto a named view of a panel."""
     geometry = joint_geometry(parts, parent, children, right, up)

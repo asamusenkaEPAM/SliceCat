@@ -524,7 +524,8 @@ def render(work,output,keep_face=None,portrait_path=None,portrait_annotation=Non
     check_joints(texture, output, LABELS, before=before)
     placements=base.packing(parts)
     base.export_obj(output/'cat.obj',parts,placements); base.export_mapping(output/'cat.json',parts,placements)
-    viewer(output/'cat.html',texture,Path(__file__).resolve().parents[1]/'assets/viewer.html',output/'cat.obj')
+    viewer(output/'cat.html',texture,Path(__file__).resolve().parents[1]/'assets/viewer.html',
+           output/'cat.obj', placements=placements)
     base.export_pdf(output/'cat.pdf',parts,placements,output/'cat.png',texture,assembly_verified=False)
     base.export_pdf(output/'cat_base.pdf',parts,placements,output/'cat.png',assembly_verified=False)
 
