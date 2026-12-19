@@ -8,6 +8,7 @@ tmp/
 Thumbs.db
 
 # Local artwork, photos, experiments and generated deliverables.
+/.codex-attachments/
 /assets/
 /examples/
 /output/*
