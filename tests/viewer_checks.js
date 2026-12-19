@@ -1,5 +1,5 @@
 // Run the viewer's projection and rasterizer without a browser or GPU.
-const {obj,records}=JSON.parse(require('fs').readFileSync(0,'utf8'));
+const {obj,records,nets}=JSON.parse(require('fs').readFileSync(0,'utf8'));
 const assert=require('node:assert/strict');
 const mesh=readMesh(obj);
 const textureData=[],textureImages=[];
@@ -47,11 +47,38 @@ for ([width,height] of [[320,380],[800,600]]) {
 }
 // Both triangles cover the same pixels. The frontmost one wins regardless of draw order.
 const triangles=[[0,0,4],[32,0,4],[0,32,4],[0,0,1],[32,0,1],[0,32,1]];
-const near={ids:[0,1,2],group:4,color:packed('#804020'),shade:.5};
-const far={ids:[3,4,5],group:0,color:packed('#abcdef')};
+const near={ids:[0,1,2],group:4,texture:7,color:packed('#804020'),shade:.5};
+const far={ids:[3,4,5],group:0,texture:0,color:packed('#abcdef')};
 for (const faces of [[near,far],[far,near]]) {
     const ids=drawTexture(triangles,{faces,buffers});
     assert.equal(ids[width+1],5);
+    assert.equal(buffers.faceIds[width+1],8);
+    assert.equal(buffers.faceIds[width*40],0);
     assert.equal(buffers.pixels[width+1],packed('#402010')>>>0);
     assert.equal(ids[width*40],0);
+}
+
+// Every panel is selectable on its own, even if hidden in the assembled model.
+const index=indexNets(mesh,nets);
+width=320; height=275; canvas={width,height};
+for (const [group,net] of nets.entries()) {
+    const [x,y,w,h]=netBounds(net);
+    const offsets=nets.map((_,i)=>i===group?[0,0,0]:null);
+    const corners=mesh.vertices.filter((_,i)=>mesh.groups[i]===group);
+    const panels=net.faces.map((face,f)=>{
+        for (const [u,v] of face) assert.ok(u>x && u<x+w && v>y && v<y+h);
+        return [f];
+    });
+    for (const faces of panels.concat(net.seams.map(s=>s.faces))) {
+        const highlight=faces.map(f=>index.ids[group][f]);
+        const axes=cameraAxes(...netAngles(mesh,highlight));
+        const project=projection(corners,axes,width,height,1,true);
+        drawTexture(mesh.vertices.map(project),{faces:visibleFaces(mesh,offsets,axes,true),buffers,highlight});
+        for (const id of highlight) {
+            assert.ok(buffers.faceIds.includes(id+1));
+            assert.equal(mesh.faces[id].group,group);
+            assert.ok(faces.includes(index.local[id]));
+        }
+        assert.ok(buffers.pixels.includes(0xff2063eb));
+    }
 }

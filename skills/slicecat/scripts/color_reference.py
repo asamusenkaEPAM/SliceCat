@@ -257,6 +257,38 @@ def viewer_assembly(parts, placements):
     return records
 
 
+def viewer_nets(parts, placements):
+    """A4 coordinates for the interactive white scheme, in OBJ face order."""
+    sheets = [None] * len(parts)
+    for page, x, y, i, rotated in placements:
+        part = parts[i]
+        convert = base.transform(part, x, y, rotated)
+
+        def paper(points):
+            # Flip PDF's bottom-left origin into SVG's top-left frame.
+            return np.round(convert(points) * [1, -1] + [0, 297], 5).tolist()
+
+        faces = [paper([part.flat[f][v] for v in ids]) for f, ids in enumerate(part.faces)]
+        sides = base.topology(part)
+
+        def line(face, edge):
+            return paper([part.flat[face][v] for v in edge])
+
+        folds = [line(sides[e][0], e) for e in sorted(part.hinges)]
+        seams = []
+        for edge, number in part.seams.items():
+            face, tab = part.tabs[edge]
+            mate = next(f for f in sides[edge] if f != face)
+            seams.append(dict(number=f'{i+1}.{number}', faces=[face, mate], tab=paper(tab),
+                              base=line(face, edge), edge=line(mate, edge)))
+        labels = [dict(text=label.text, point=np.round(label.point*[1, -1]+[0, 297], 5).tolist(),
+                       angle=round(-float(label.angle), 5), size=round(label.points*25.4/72, 5))
+                  for label in base.net_labels(part, i+1, convert)]
+        sheets[i] = dict(faces=faces, folds=folds, seams=seams, labels=labels,
+                         origin=paper([0, 0]), rotated=bool(rotated))
+    return sheets
+
+
 def viewer(path, texture, source_html, model_obj=Path("output/cat_base.obj"), *, placements=None):
     """Replace flat fills with locally embedded affine textures on each polygon."""
     data = []
@@ -286,7 +318,11 @@ def write_viewer(path, source_html, model_obj, parts, placements, data):
         html = re.sub(r'const assemblyData = .*?;\r?\n',
                       lambda _: 'const assemblyData = '+assembly+';\n', html, count=1)
         html = html.replace('const textureData = [];', 'const textureData = '+json.dumps(data)+';')
-        for name in ('texture_view.js', 'viewer.js'):
+        if 'const netData = ' in html:
+            nets = json.dumps(viewer_nets(parts, placements), separators=(',', ':'))
+            html = re.sub(r'const netData = .*?;\r?\n',
+                          lambda _: 'const netData = '+nets+';\n', html, count=1)
+        for name in ('texture_view.js', 'nets.js', 'viewer.js'):
             code = Path(__file__).with_name(name).read_text(encoding='utf-8')
             html = html.replace(f'<script src="../scripts/{name}"></script>', f'<script>\n{code}\n</script>')
         path.write_text(html, encoding='utf-8')

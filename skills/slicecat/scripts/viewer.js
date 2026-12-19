@@ -66,13 +66,13 @@ function cameraAxes(yaw,pitch) {
     return [right,cross(camera,right),camera];
 }
 
-function projection(world,axes,w,h,zoom) {
+function projection(world,axes,w,h,zoom,solo=false) {
     const [right,up,camera]=axes;
     const x=world.map(v=>dot(v,right)), y=world.map(v=>dot(v,up));
     const left=Math.min(...x), bottom=Math.min(...y);
     const dx=Math.max(...x)-left, dy=Math.max(...y)-bottom;
-    const narrow=w<600, top=narrow?56:70, base=narrow?65:87;
-    const scale=zoom*Math.min(Math.max(1,w-(narrow?92:154))/dx,Math.max(1,h-top-base)/dy,h/113);
+    const narrow=w<600, top=narrow?56:70, base=h<335?20:narrow?65:87;
+    const scale=zoom*Math.min(Math.max(1,w-(narrow?92:154))/dx,Math.max(1,h-top-base)/dy,solo?Infinity:h/113);
     return v=>[w/2+(dot(v,right)-left-dx/2)*scale,
                (h+top-base)/2-(dot(v,up)-bottom-dy/2)*scale,dot(v,camera)];
 }
@@ -173,6 +173,8 @@ function draw() {
     const active=order[step]-1;
     const progress=ease(clamp((elapsed-1350)/900,0,1));
     const offsets=assemblyPose(mode,step,progress,ease(expansion));
+    const paper=mode==='nets', solo=paper && nets.solo;
+    if (solo) offsets.forEach((_,i)=>{ if (i!==selected) offsets[i]=null; });
     const world=mesh.vertices.map((v,i)=>offsets[mesh.groups[i]] ? add(v,offsets[mesh.groups[i]]) : null);
     const axes=cameraAxes(yaw,pitch);
     const bounds=world.filter(Boolean);
@@ -182,14 +184,16 @@ function draw() {
             if (mesh.groups[i]===active) bounds.push(v,add(v,approach[active]));
         });
     }
-    const project=projection(bounds,axes,width,height,zoom);
+    const project=projection(bounds,axes,width,height,zoom,solo);
     const points=world.map(v=>v ? project(v) : [0,0,0]);
     const visible=visibleFaces(mesh,offsets,axes,colors);
     if (mode==='assemble' && step>0 && step<order.length && progress<.95) {
         glueFaces(active,records,offsets,project,points,visible,axes[2]);
     }
-    drawShadows(world,offsets,project);
-    drawTexture(points,{faces:visible,buffers,selected:mode==='assemble' ? -1 : selected});
+    if (solo) floor.clearRect(0,0,width,height);
+    else drawShadows(world,offsets,project);
+    drawTexture(points,{faces:visible,buffers,selected:mode==='assemble' ? -1 : selected,
+        highlight:paper ? nets.highlight : undefined});
     if (mode==='explode') drawLabels(points);
 }
 
@@ -257,7 +261,9 @@ records.forEach(({name,page},i)=>{
 
 function refresh() {
     const assembly=mode==='assemble', done=step===order.length;
-    for (const id of ['model','explode','assemble']) press($(id),id===mode);
+    for (const id of modes) press($(id),id===mode);
+    $('paper').hidden=mode!=='nets';
+    $('paper').parentElement.classList.toggle('withNets',mode==='nets');
     $('instructions').hidden=!assembly;
     $('panelTitle').hidden=assembly;
     $('labels').hidden=mode!=='explode';
@@ -318,6 +324,11 @@ function setStep(value) {
 function setMode(value) {
     stopMotion();
     mode=value;
+    if (mode==='nets') {
+        expansion=0;
+        nets.open(selected);
+        return;
+    }
     if (mode==='assemble') {
         expansion=0;
         setStep(0);
@@ -345,6 +356,7 @@ function resetCamera() {
     stopMotion();
     zoom=1;
     [yaw,pitch]=mode==='explode' ? [.23,.24] : mode==='assemble' && selected>=0 ? angles[selected] : home;
+    if (mode==='nets' && nets.solo && nets.highlight.length) [yaw,pitch]=netAngles(mesh,nets.highlight);
     refresh();
 }
 
@@ -360,7 +372,9 @@ function magnify(factor) {
     requestDraw();
 }
 
-for (const name of ['model','explode','assemble']) $(name).onclick=()=>setMode(name);
+const modes=['model','explode','nets','assemble'];
+const nets=createNetViewer();
+for (const name of modes) $(name).onclick=()=>setMode(name);
 $('choice').onchange=event=>choose(Number(event.target.value));
 $('front').onclick=()=>turn(0,0);
 $('side').onclick=()=>turn(Math.PI/2,0);
@@ -433,7 +447,12 @@ canvas.addEventListener('pointerup',event=>{
     const x=Math.floor((event.clientX-rect.left)*canvas.width/rect.width);
     const y=Math.floor((event.clientY-rect.top)*canvas.height/rect.height);
     if (x<0 || y<0 || x>=canvas.width || y>=canvas.height) return;
-    const id=buffers.groups[y*canvas.width+x]-1;
+    const pixel=y*canvas.width+x;
+    if (mode==='nets') {
+        nets.pick(buffers.faceIds[pixel]-1);
+        return;
+    }
+    const id=buffers.groups[pixel]-1;
     if (id>=0 || mode!=='assemble') choose(id,true);
 });
 for (const type of ['pointercancel','lostpointercapture']) canvas.addEventListener(type,event=>{

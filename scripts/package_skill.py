@@ -18,7 +18,7 @@ MANIFEST = (
     'scripts/box_cat.py', 'scripts/color_reference.py', 'scripts/joint_blend.py',
     'scripts/joint_check.py', 'scripts/painted_net.py',
     'scripts/photo_texture.py', 'scripts/reference_cat.py', 'scripts/run.py',
-    'scripts/portrait.py', 'scripts/texture_view.js', 'scripts/viewer.js',
+    'scripts/portrait.py', 'scripts/texture_view.js', 'scripts/nets.js', 'scripts/viewer.js',
 )
 TEXT_SUFFIXES = {'.md', '.yaml', '.txt', '.json', '.obj', '.html', '.py', '.js'}
 

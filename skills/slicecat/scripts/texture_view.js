@@ -8,11 +8,13 @@ function drawTexture(projected, scene = {}) {
         cache.pixels = new Uint32Array(cache.frame.data.buffer);
         cache.depth = new Float32Array(w*h);
         cache.groups = new Uint8Array(w*h);
+        cache.faceIds = new Uint16Array(w*h);
     }
-    const {frame,pixels,depth,groups} = cache;
+    const {frame,pixels,depth,groups,faceIds} = cache;
     pixels.fill(0);
     depth.fill(-Infinity);
     groups.fill(0);
+    faceIds.fill(0);
     const points = projected.map(([x,y,z])=>[x*w/width,y*h/height,z]);
     for (const face of scene.faces || faces) {
         const entry = textureData[face.texture], image = textureImages[face.texture];
@@ -31,6 +33,8 @@ function drawTexture(projected, scene = {}) {
             const [a,b,c] = indices.map(j=>points[face.ids[j]]);
             const [s,t,u] = solid === null ? indices.map(j=>entry.uv[j]) : [];
             const shade = face.shade ?? 1;
+            const faceId = (face.texture ?? -1)+1;
+            const highlighted = scene.highlight?.includes(face.texture);
             const dx=b[0]-a[0], dy=b[1]-a[1], ex=c[0]-a[0], ey=c[1]-a[1];
             const det=dx*ey-dy*ex;
             if (Math.abs(det)<1e-8) continue;
@@ -53,19 +57,25 @@ function drawTexture(projected, scene = {}) {
                 const red=Math.min(255,Math.round((color&255)*shade));
                 const green=Math.min(255,Math.round(((color>>>8)&255)*shade));
                 const blue=Math.min(255,Math.round(((color>>>16)&255)*shade));
-                pixels[j]=0xff000000|(blue<<16)|(green<<8)|red;
+                pixels[j]=highlighted ?
+                    0xff000000|(((blue+57)>>1)<<16)|(((green+137)>>1)<<8)|((red+255)>>1) :
+                    0xff000000|(blue<<16)|(green<<8)|red;
                 groups[j]=face.group+1;
+                faceIds[j]=faceId;
                 depth[j]=z;
             }
         }
     }
     // Outline the visible silhouette only, including partial occlusion.
-    if (scene.selected >= 0) {
-        const id = scene.selected+1, radius = Math.max(1,Math.round(2*w/width));
+    if (scene.selected >= 0 || scene.highlight?.length) {
+        const ids = scene.highlight?.length ? faceIds : groups;
+        const radius = Math.max(1,Math.round(2*w/width));
         for (let y=radius;y<h-radius;y++) for (let x=radius;x<w-radius;x++) {
             const i=y*w+x;
-            if (groups[i] === id && (groups[i-radius] !== id || groups[i+radius] !== id ||
-                groups[i-radius*w] !== id || groups[i+radius*w] !== id)) pixels[i]=0xff3080fa;
+            const id=ids[i];
+            if (!id || (ids===faceIds ? !scene.highlight.includes(id-1) : id!==scene.selected+1)) continue;
+            if (ids[i-radius] !== id || ids[i+radius] !== id ||
+                ids[i-radius*w] !== id || ids[i+radius*w] !== id) pixels[i]=0xff2063eb;
         }
     }
     ctx.putImageData(frame,0,0);

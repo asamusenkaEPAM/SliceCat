@@ -42,6 +42,7 @@ jobs:
           from pathlib import Path
           html = Path('result/cat.html').read_text(encoding='utf-8')
           assert 'const assemblyData = ' in html and '<script src=' not in html
+          assert 'const netData = [{' in html and 'function createNetViewer(' in html
           report = json.loads(Path('result/joint-check.json').read_text(encoding='utf-8'))
           assert report['auto_blend']
           joints = report['joints']
